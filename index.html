@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#030508" />
+  <title>WAIT FOR SANTA</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Unified High-DPI 2.5D Viewport (Gameplay + Seamless Climax) -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Subtle Film Grain -->
+    <div id="film-grain" aria-hidden="true"></div>
+
+    <!-- Radial Horror Vignette -->
+    <div id="vignette" aria-hidden="true"></div>
+
+    <!-- Crisp 6px Centered Reticle Dot (only visible during active play) -->
+    <div id="reticle" class="hidden" aria-hidden="true"></div>
+
+    <!-- Crisp White-Cyan X Hitmarker (180ms on confirmed hit) -->
+    <div id="hitmarker" aria-hidden="true">
+      <span class="hm-arm hm-tl"></span>
+      <span class="hm-arm hm-tr"></span>
+      <span class="hm-arm hm-bl"></span>
+      <span class="hm-arm hm-br"></span>
+    </div>
+
+    <!-- 5 Discreet Frosted Diegetic Ammo Dots (bottom-right near gun, zero text) -->
+    <div id="ammo-dots" class="hidden" aria-hidden="true">
+      <span class="ammo-dot"></span>
+      <span class="ammo-dot"></span>
+      <span class="ammo-dot"></span>
+      <span class="ammo-dot"></span>
+      <span class="ammo-dot"></span>
+    </div>
+
+    <!-- Compact Translucent Mobile FIRE Thumb Button (touch devices only) -->
+    <button id="mobile-fire-btn" class="hidden" type="button" aria-label="Fire">FIRE</button>
+
+    <!-- Minimal Start Screen -->
+    <div id="start-screen" class="overlay-screen">
+      <div class="overlay-card">
+        <h1 class="title">WAIT FOR SANTA</h1>
+        <p class="subtitle">Protect the gifts. Guard the globe.</p>
+        <button id="enter-btn" class="primary-btn" type="button" disabled>LOADING...</button>
+      </div>
+    </div>
+
+    <!-- Ending Screen -->
+    <div id="end-screen" class="overlay-screen hidden" aria-live="assertive">
+      <div class="overlay-card">
+        <h1 id="end-title" class="title"></h1>
+        <p id="end-subtitle" class="subtitle"></p>
+        <button id="replay-btn" class="primary-btn" type="button">PLAY AGAIN</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
