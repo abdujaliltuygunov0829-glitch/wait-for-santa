@@ -7,35 +7,35 @@ export function createOverlay(onEnter, onReplay) {
   const replayBtn = document.getElementById('replay-btn');
   const reticle = document.getElementById('reticle');
   const hitmarker = document.getElementById('hitmarker');
+  const blackoutCut = document.getElementById('blackout-cut');
+  const debugHud = document.getElementById('debug-hud');
 
   let hitmarkerTimer = null;
   let reticleFireTimer = null;
-  let lastEnterTriggerMs = 0;
-  let lastReplayTriggerMs = 0;
+  let lastEnterMs = 0;
+  let lastReplayMs = 0;
 
-  // Idempotent gesture binding: unlocks audio synchronously on touchend OR click without double-starting
-  const handleEnterGesture = (e) => {
+  const handleEnter = (e) => {
     if (enterBtn.disabled) return;
     const now = performance.now();
-    if (now - lastEnterTriggerMs < 400) return;
-    lastEnterTriggerMs = now;
+    if (now - lastEnterMs < 400) return;
+    lastEnterMs = now;
     if (e && e.type === 'touchend') e.preventDefault();
     if (onEnter) onEnter();
   };
 
-  const handleReplayGesture = (e) => {
+  const handleReplay = (e) => {
     const now = performance.now();
-    if (now - lastReplayTriggerMs < 400) return;
-    lastReplayTriggerMs = now;
+    if (now - lastReplayMs < 400) return;
+    lastReplayMs = now;
     if (e && e.type === 'touchend') e.preventDefault();
     if (onReplay) onReplay();
   };
 
-  enterBtn.addEventListener('touchend', handleEnterGesture, { passive: false });
-  enterBtn.addEventListener('click', handleEnterGesture);
-
-  replayBtn.addEventListener('touchend', handleReplayGesture, { passive: false });
-  replayBtn.addEventListener('click', handleReplayGesture);
+  enterBtn.addEventListener('touchend', handleEnter, { passive: false });
+  enterBtn.addEventListener('click', handleEnter);
+  replayBtn.addEventListener('touchend', handleReplay, { passive: false });
+  replayBtn.addEventListener('click', handleReplay);
 
   function setEnterReady() {
     enterBtn.disabled = false;
@@ -66,24 +66,32 @@ export function createOverlay(onEnter, onReplay) {
     void hitmarker.offsetWidth;
     hitmarker.classList.add('active');
     if (hitmarkerTimer) clearTimeout(hitmarkerTimer);
-    hitmarkerTimer = setTimeout(() => {
-      hitmarker.classList.remove('active');
-    }, 185);
+    hitmarkerTimer = setTimeout(() => hitmarker.classList.remove('active'), 185);
   }
 
   function setReticleReloading(isReloading) {
     reticle.classList.toggle('reloading', isReloading);
   }
 
+  function setHardBlackout(active) {
+    blackoutCut.classList.toggle('hidden', !active);
+    if (active) {
+      void blackoutCut.offsetWidth;
+      blackoutCut.classList.add('active');
+    } else {
+      blackoutCut.classList.remove('active');
+    }
+  }
+
+  function setDebugHud(visible, text = '') {
+    if (!debugHud) return;
+    debugHud.classList.toggle('hidden', !visible);
+    if (visible) debugHud.textContent = text;
+  }
+
   function clearTimers() {
-    if (hitmarkerTimer) {
-      clearTimeout(hitmarkerTimer);
-      hitmarkerTimer = null;
-    }
-    if (reticleFireTimer) {
-      clearTimeout(reticleFireTimer);
-      reticleFireTimer = null;
-    }
+    if (hitmarkerTimer) { clearTimeout(hitmarkerTimer); hitmarkerTimer = null; }
+    if (reticleFireTimer) { clearTimeout(reticleFireTimer); reticleFireTimer = null; }
     if (hitmarker) hitmarker.classList.remove('active');
     reticle.classList.remove('firing', 'on-target', 'reloading');
   }
@@ -114,6 +122,7 @@ export function createOverlay(onEnter, onReplay) {
 
   function hideEnding() {
     clearTimers();
+    setHardBlackout(false);
     endScreen.classList.add('hidden');
     endScreen.classList.remove('fade-in-start');
   }
@@ -126,6 +135,8 @@ export function createOverlay(onEnter, onReplay) {
     pulseReticleFire,
     showHitmarker,
     setReticleReloading,
+    setHardBlackout,
+    setDebugHud,
     showFailedEnding,
     showTrueEnding,
     hideEnding

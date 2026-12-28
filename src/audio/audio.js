@@ -1,9 +1,8 @@
-// Real Foley Web Audio Engine (Phase 1 Mobile & iOS/Android Hardened)
-// - Synchronous AudioContext creation + resume + 1-sample silent buffer unlock inside ENTER gesture
-// - navigator.audioSession.type = 'playback' + iOS-only silent looping WAV fallback (bypasses Ring/Silent switch)
-// - Android/in-app WebView recovery via visibilitychange, pageshow, onstatechange, pointerup + subtle muted-speaker button
-// - Dual Promise/callback decodeAudioData wrapper & safe StereoPannerNode fallback
-// - Clean DynamicsCompressorNode mastering tuned for phone speakers & headphones
+// Real Foley Web Audio Engine (v2-3d — Preserving Full iOS/Android/WebView Hardening)
+// - Synchronous unlock, navigator.audioSession = 'playback', iOS-only silent WAV fallback
+// - activeSources Set hard-stopped at 1:30.0 door smash (zero lingering hiss/creak/clock)
+// - clock_tick PCM leading-silence trim strictly at playbackRate = 1.0
+// - thief_hiss: hit-only, gain 0.22, pitch 0.88-1.12, 4.5s cooldown + subtle lowpass variety
 
 export const SFX_FILES = {
   axe_thud: './assets/sfx/axe_thud.mp3',
@@ -22,38 +21,26 @@ export const SFX_FILES = {
   zombie_roar: './assets/sfx/zombie_roar.mp3'
 };
 
-// Minimal valid 1-sample silent PCM WAV (base64) used ONLY on iOS/iPadOS to claim Media Playback channel
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function isIOSOrIPadOS() {
   const ua = navigator.userAgent || '';
   const platform = navigator.platform || '';
-  return (
-    /iPad|iPhone|iPod/.test(ua) ||
-    (platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  );
+  return /iPad|iPhone|iPod/.test(ua) || (platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
-// Supports both Promise-based and legacy Safari callback-based decodeAudioData
 function safeDecodeAudioData(ctx, arrayBuffer) {
   return new Promise((resolve, reject) => {
     try {
-      const maybePromise = ctx.decodeAudioData(
-        arrayBuffer,
-        (decoded) => resolve(decoded),
-        (err) => reject(err)
-      );
-      if (maybePromise && typeof maybePromise.then === 'function') {
-        maybePromise.then(resolve, reject);
-      }
+      const p = ctx.decodeAudioData(arrayBuffer, resolve, reject);
+      if (p && typeof p.then === 'function') p.then(resolve, reject);
     } catch (err) {
       reject(err);
     }
   });
 }
 
-// Scans PCM channel 0 to trim leading silence before the first audible transient (|sample| > 0.02)
 function trimLeadingSilence(ctx, buffer, threshold = 0.02) {
   const ch0 = buffer.getChannelData(0);
   let firstIdx = 0;
@@ -64,19 +51,13 @@ function trimLeadingSilence(ctx, buffer, threshold = 0.02) {
     }
   }
   const offsetSec = firstIdx / buffer.sampleRate;
+  if (firstIdx === 0) return { trimmed: buffer, offsetSec: 0 };
   const newLen = Math.max(1, buffer.length - firstIdx);
-  if (firstIdx === 0) {
-    return { trimmed: buffer, offsetSec: 0 };
-  }
-
   const trimmed = ctx.createBuffer(buffer.numberOfChannels, newLen, buffer.sampleRate);
   for (let c = 0; c < buffer.numberOfChannels; c++) {
     const src = buffer.getChannelData(c).subarray(firstIdx);
-    if (typeof trimmed.copyToChannel === 'function') {
-      trimmed.copyToChannel(src, c, 0);
-    } else {
-      trimmed.getChannelData(c).set(src);
-    }
+    if (typeof trimmed.copyToChannel === 'function') trimmed.copyToChannel(src, c, 0);
+    else trimmed.getChannelData(c).set(src);
   }
   return { trimmed, offsetSec };
 }
@@ -101,7 +82,6 @@ export function createAudioEngine() {
   let decoded = false;
   let hasEverUnlocked = false;
 
-  // Continuous loop nodes
   let windSource = null;
   let windGain = null;
   let clockLoopSource = null;
@@ -118,11 +98,9 @@ export function createAudioEngine() {
 
   function syncUnlockBadge() {
     if (!audioUnlockBtn) return;
-    const needsResume = hasEverUnlocked && ctx && ctx.state !== 'running';
-    audioUnlockBtn.classList.toggle('hidden', !needsResume);
+    audioUnlockBtn.classList.toggle('hidden', !(hasEverUnlocked && ctx && ctx.state !== 'running'));
   }
 
-  // iOS-only reusable silent <audio playsinline loop> to claim Media Playback channel
   function claimIOSMediaChannel() {
     if (!isIOS) return;
     if (!iosAudioEl) {
@@ -155,9 +133,7 @@ export function createAudioEngine() {
     if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       try {
         const p = ctx.resume();
-        if (p && typeof p.then === 'function') {
-          p.then(syncUnlockBadge).catch(() => syncUnlockBadge());
-        }
+        if (p && typeof p.then === 'function') p.then(syncUnlockBadge).catch(syncUnlockBadge);
       } catch (_) {}
     }
     syncUnlockBadge();
@@ -170,12 +146,8 @@ export function createAudioEngine() {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) resumeIfNeeded();
     });
+    window.addEventListener('pageshow', () => resumeIfNeeded());
 
-    window.addEventListener('pageshow', () => {
-      resumeIfNeeded();
-    });
-
-    // Lightweight fallback on pointerup/click so strict Android WebViews recover seamlessly
     const onGestureRecover = () => {
       if (ctx && ctx.state !== 'running') {
         claimIOSMediaChannel();
@@ -191,14 +163,10 @@ export function createAudioEngine() {
         e.stopPropagation();
         unlock();
       });
-      audioUnlockBtn.addEventListener(
-        'touchend',
-        (e) => {
-          e.stopPropagation();
-          unlock();
-        },
-        { passive: true }
-      );
+      audioUnlockBtn.addEventListener('touchend', (e) => {
+        e.stopPropagation();
+        unlock();
+      }, { passive: true });
     }
   }
 
@@ -219,29 +187,23 @@ export function createAudioEngine() {
           rawArrayBuffers[key] = await res.arrayBuffer();
           loaded.push(url);
         } catch (err) {
-          failed.push(`${key} (${url} -> ${err?.message || 'fetch error'})`);
+          failed.push(`${key} (${url})`);
         }
       })
     );
-
     console.info(`[wait-for-santa] Preloaded ${loaded.length} SFX files:`, loaded);
-    if (failed.length > 0) {
-      console.error(`[wait-for-santa] Failed to fetch SFX files: ${failed.join(', ')}`);
-    }
+    if (failed.length > 0) console.error(`[wait-for-santa] Missing SFX: ${failed.join(', ')}`);
   }
 
-  // Idempotent synchronous unlock — MUST be called directly inside user gesture before any await!
   function unlock() {
     hasEverUnlocked = true;
 
-    // 1. iOS Safari AudioSession API (plays even when hardware Ring/Silent switch is ON)
     if (typeof navigator !== 'undefined' && navigator.audioSession) {
       try {
         navigator.audioSession.type = 'playback';
       } catch (_) {}
     }
 
-    // 2. Single shared AudioContext created once with interactive latency hint
     if (!ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
@@ -251,7 +213,6 @@ export function createAudioEngine() {
         ctx = new AudioCtx();
       }
 
-      // Clean DynamicsCompressorNode tuned so quiet horror ambience stays audible on phone speakers without clipping
       compressor = ctx.createDynamicsCompressor();
       compressor.threshold.value = -16;
       compressor.knee.value = 20;
@@ -260,7 +221,7 @@ export function createAudioEngine() {
       compressor.release.value = 0.18;
 
       masterGain = ctx.createGain();
-      masterGain.gain.value = 1.05; // gentle makeup gain after compression
+      masterGain.gain.value = 1.05;
 
       ambienceGain = ctx.createGain();
       ambienceGain.gain.value = 1.0;
@@ -273,26 +234,18 @@ export function createAudioEngine() {
       compressor.connect(masterGain);
       masterGain.connect(ctx.destination);
 
-      ctx.onstatechange = () => {
-        syncUnlockBadge();
-      };
+      ctx.onstatechange = syncUnlockBadge;
     }
 
     bindRecoveryListenersOnce();
-
-    // 3. iOS-only silent WAV fallback (never runs on Android)
     claimIOSMediaChannel();
-
-    // 4. Synchronous resume + 1-sample silent hardware unlock pulse
     resumeIfNeeded();
     playSilentUnlockPulse();
 
-    // 5. Kick off async decode after synchronous hardware unlock
     if (!decoded) {
       decoded = true;
       decodeAllBuffers();
     }
-
     syncUnlockBadge();
   }
 
@@ -300,14 +253,10 @@ export function createAudioEngine() {
     if (!prefetched) await prefetchAll();
     if (!ctx) return;
 
-    const decodeErrors = [];
     await Promise.all(
       Object.entries(SFX_FILES).map(async ([key, url]) => {
         const raw = rawArrayBuffers[key];
-        if (!raw) {
-          decodeErrors.push(`${key} (not fetched)`);
-          return;
-        }
+        if (!raw) return;
         try {
           let buf = await safeDecodeAudioData(ctx, raw.slice(0));
           if (key === 'clock_tick') {
@@ -316,22 +265,17 @@ export function createAudioEngine() {
             buf = trimmed;
             clockIsLoopFile = buf.duration >= 0.7;
             console.info(
-              `[wait-for-santa] clock_tick.mp3: raw=${rawDur.toFixed(3)}s, trimmedOffset=${offsetSec.toFixed(3)}s, duration=${buf.duration.toFixed(3)}s -> mode=${
+              `[wait-for-santa] clock_tick.mp3: raw=${rawDur.toFixed(3)}s, trim=${offsetSec.toFixed(3)}s, dur=${buf.duration.toFixed(3)}s -> mode=${
                 clockIsLoopFile ? 'loop' : 'one-shot'
               } (playbackRate=1.0)`
             );
           }
           buffers[key] = buf;
         } catch (_) {
-          decodeErrors.push(`${key} (${url} -> decode error)`);
+          console.error(`[wait-for-santa] Failed decoding ${key} (${url})`);
         }
       })
     );
-
-    if (decodeErrors.length > 0) {
-      console.error(`[wait-for-santa] SFX decode failures: ${decodeErrors.join(', ')}`);
-    }
-
     startWindLoop();
   }
 
@@ -339,7 +283,6 @@ export function createAudioEngine() {
     if (!ctx || windSource || !buffers.wind_loop || inDeadSilence) return;
     windGain = ctx.createGain();
     windGain.gain.value = 0.16;
-
     windSource = ctx.createBufferSource();
     windSource.buffer = buffers.wind_loop;
     windSource.loop = true;
@@ -350,29 +293,20 @@ export function createAudioEngine() {
 
   function stopWindLoop() {
     if (windSource) {
-      try {
-        windSource.stop();
-      } catch (_) {}
-      try {
-        windSource.disconnect();
-      } catch (_) {}
+      try { windSource.stop(); } catch (_) {}
+      try { windSource.disconnect(); } catch (_) {}
       windSource = null;
     }
     if (windGain) {
-      try {
-        windGain.disconnect();
-      } catch (_) {}
+      try { windGain.disconnect(); } catch (_) {}
       windGain = null;
     }
   }
 
   function ensureClockLoopPlaying() {
-    if (!ctx || !clockIsLoopFile || clockLoopSource || !buffers.clock_tick || clockStopped || inDeadSilence) {
-      return;
-    }
+    if (!ctx || !clockIsLoopFile || clockLoopSource || !buffers.clock_tick || clockStopped || inDeadSilence) return;
     clockLoopGain = ctx.createGain();
     clockLoopGain.gain.value = 0.34;
-
     clockLoopSource = ctx.createBufferSource();
     clockLoopSource.buffer = buffers.clock_tick;
     clockLoopSource.loop = true;
@@ -384,18 +318,12 @@ export function createAudioEngine() {
 
   function stopClockLoop() {
     if (clockLoopSource) {
-      try {
-        clockLoopSource.stop();
-      } catch (_) {}
-      try {
-        clockLoopSource.disconnect();
-      } catch (_) {}
+      try { clockLoopSource.stop(); } catch (_) {}
+      try { clockLoopSource.disconnect(); } catch (_) {}
       clockLoopSource = null;
     }
     if (clockLoopGain) {
-      try {
-        clockLoopGain.disconnect();
-      } catch (_) {}
+      try { clockLoopGain.disconnect(); } catch (_) {}
       clockLoopGain = null;
     }
   }
@@ -406,14 +334,11 @@ export function createAudioEngine() {
         src.onended = null;
         src.stop();
       } catch (_) {}
-      try {
-        src.disconnect();
-      } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
     }
     activeSources.clear();
   }
 
-  // Guard StereoPannerNode creation with a harmless GainNode fallback for older WebKit builds
   function createSafePanner(pan) {
     if (Math.abs(pan) > 0.01 && typeof ctx.createStereoPanner === 'function') {
       try {
@@ -427,17 +352,8 @@ export function createAudioEngine() {
 
   function playCue(name, opts = {}) {
     if (!ctx) return null;
-    const {
-      volume = 0.85,
-      pan = 0,
-      rate = 1.0,
-      bus = 'sfx',
-      when = ctx.currentTime,
-      track = true
-    } = opts;
-
+    const { volume = 0.85, pan = 0, rate = 1.0, bus = 'sfx', when = ctx.currentTime, track = true, lowpassHz = 0 } = opts;
     if (bus === 'ambience' && inDeadSilence) return null;
-
     const buf = buffers[name];
     if (!buf) return null;
 
@@ -448,8 +364,17 @@ export function createAudioEngine() {
     const gain = ctx.createGain();
     gain.gain.value = volume;
 
+    let chain = src;
+    let lp = null;
+    if (lowpassHz > 0) {
+      lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = lowpassHz;
+      chain.connect(lp);
+      chain = lp;
+    }
     const panner = createSafePanner(pan);
-    src.connect(gain);
+    chain.connect(gain);
     gain.connect(panner);
     panner.connect(bus === 'ambience' ? ambienceGain : sfxGain);
 
@@ -459,6 +384,7 @@ export function createAudioEngine() {
         activeSources.delete(src);
         try {
           src.disconnect();
+          if (lp) lp.disconnect();
           gain.disconnect();
           panner.disconnect();
         } catch (_) {}
@@ -469,170 +395,102 @@ export function createAudioEngine() {
     return src;
   }
 
-  function playPowerOut() {
-    playCue('power_out', { volume: 0.94, bus: 'sfx' });
-  }
+  function playPowerOut() { playCue('power_out', { volume: 0.94, bus: 'sfx' }); }
+  function playSnowShot() { playCue('snow_shot', { volume: 0.84, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' }); }
+  function playGunPump() { playCue('gun_pump', { volume: 0.88, bus: 'sfx' }); }
+  function playHitThwack(pan = 0) { playCue('hit_thwack', { volume: 0.98, pan: pan * 0.45, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' }); }
 
-  function playSnowShot() {
-    playCue('snow_shot', { volume: 0.84, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' });
-  }
-
-  function playGunPump() {
-    playCue('gun_pump', { volume: 0.88, bus: 'sfx' });
-  }
-
-  function playHitThwack(pan = 0) {
-    playCue('hit_thwack', { volume: 0.98, pan: pan * 0.45, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' });
-  }
-
+  // Tamed thief_hiss: strictly hit/retreat only, gain 0.22, pitch 0.88-1.12, 4.5s cooldown + lowpass variety
   function playThiefHiss(pan = 0) {
     const nowMs = performance.now();
-    if (nowMs - lastHissMs < 3000) return;
+    if (nowMs - lastHissMs < 4500) return;
     lastHissMs = nowMs;
     playCue('thief_hiss', {
-      volume: 0.25,
+      volume: 0.22,
       pan,
-      rate: 0.94 + Math.random() * 0.12,
+      rate: 0.88 + Math.random() * 0.24,
+      lowpassHz: 1500 + Math.random() * 1400,
       bus: 'sfx'
     });
   }
 
-  function playFloorCreak(pan = 0) {
-    // Gently lifted so spatial telegraphs stay clearly audible on small mobile speakers
-    playCue('floor_creak', { volume: 0.98, pan, rate: 0.95 + Math.random() * 0.1, bus: 'ambience' });
-  }
+  function playFloorCreak(pan = 0) { playCue('floor_creak', { volume: 0.98, pan, rate: 0.95 + Math.random() * 0.1, bus: 'ambience' }); }
+  function playDoorCreak() { playCue('door_creak', { volume: 0.46, pan: 0.82, rate: 0.93 + Math.random() * 0.12, bus: 'ambience' }); }
+  function playPaperRip(pan = 0) { playCue('paper_rip', { volume: 0.92, pan, bus: 'sfx' }); }
 
-  function playDoorCreak() {
-    playCue('door_creak', { volume: 0.52, pan: 0.82, rate: 0.93 + Math.random() * 0.12, bus: 'ambience' });
-  }
-
-  function playPaperRip(pan = 0) {
-    playCue('paper_rip', { volume: 0.92, pan, bus: 'sfx' });
-  }
-
-  // Subtle reactive surface impact foley (uses lightweight filtered bursts + existing foley cues)
   function playSurfaceImpact(surfaceType, pan = 0) {
     if (!ctx || inDeadSilence) return;
     const now = ctx.currentTime;
-
     if (surfaceType === 'gift') {
-      // Soft muffled cardboard/paper thud
-      playCue('paper_rip', { volume: 0.22, pan, rate: 0.62 + Math.random() * 0.1, bus: 'sfx' });
+      playCue('paper_rip', { volume: 0.22, pan, rate: 0.65, bus: 'sfx' });
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(135, now);
+      osc.frequency.setValueAtTime(130, now);
       osc.frequency.exponentialRampToValueAtTime(52, now + 0.08);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.24, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      const p = createSafePanner(pan);
-      osc.connect(g).connect(p).connect(sfxGain);
+      osc.connect(g).connect(createSafePanner(pan)).connect(sfxGain);
       osc.start(now);
       osc.stop(now + 0.1);
-    } else if (surfaceType === 'tree') {
-      // Subtle pine rustle + delicate glass ornament clink
-      playCue('paper_rip', { volume: 0.18, pan, rate: 1.35 + Math.random() * 0.2, bus: 'sfx' });
-      [2620, 3540].forEach((freq, idx) => {
+    } else if (surfaceType === 'bauble' || surfaceType === 'branch') {
+      const freqs = surfaceType === 'bauble' ? [2900, 4120, 5200] : [2200, 3100];
+      freqs.forEach((f, idx) => {
         const osc = ctx.createOscillator();
         osc.type = 'sine';
-        osc.frequency.value = freq + Math.random() * 120;
+        osc.frequency.value = f + Math.random() * 160;
         const g = ctx.createGain();
-        const t = now + idx * 0.025;
-        g.gain.setValueAtTime(0.06, t);
-        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
-        const p = createSafePanner(pan);
-        osc.connect(g).connect(p).connect(sfxGain);
+        const t = now + idx * 0.02;
+        g.gain.setValueAtTime(surfaceType === 'bauble' ? 0.11 : 0.05, t);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.24);
+        osc.connect(g).connect(createSafePanner(pan)).connect(sfxGain);
         osc.start(t);
-        osc.stop(t + 0.24);
+        osc.stop(t + 0.26);
       });
-    } else if (surfaceType === 'window') {
-      // Crisp cold glass tap
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1680, now);
-      osc.frequency.exponentialRampToValueAtTime(920, now + 0.055);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.11, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
-      const p = createSafePanner(pan);
-      osc.connect(g).connect(p).connect(sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.07);
-    } else {
-      // Soft packed-snow thud on wall/floor
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(115, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + 0.06);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.15, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-      const p = createSafePanner(pan);
-      osc.connect(g).connect(p).connect(sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.075);
     }
   }
 
+  // 1:30.0 Door Smash: kill clock_tick + ALL active gameplay SFX nodes immediately (zero squeal/hiss overlap!)
   function playDoorSmashAndKillClock() {
     if (!ctx) return;
     const now = ctx.currentTime;
     clockStopped = true;
-    inDeadSilence = true;
-
     stopAllActiveSources();
     stopClockLoop();
-    stopWindLoop();
-
-    ambienceGain.gain.cancelScheduledValues(now);
-    ambienceGain.gain.setValueAtTime(0.0001, now);
-
     playCue('door_smash', { volume: 1.0, pan: 0.3, bus: 'sfx', when: now, track: false });
   }
 
+  // Axe chop + instant silence slam (0.0001) on ambience bus for the 2.0s relief beat
   function playAxeThudAndSilence() {
     if (!ctx) return;
     const now = ctx.currentTime;
     clockStopped = true;
     inDeadSilence = true;
-
     stopAllActiveSources();
     stopClockLoop();
     stopWindLoop();
-
     ambienceGain.gain.cancelScheduledValues(now);
     ambienceGain.gain.setValueAtTime(0.0001, now);
-
     playCue('axe_thud', { volume: 1.0, bus: 'sfx', when: now, track: false });
   }
 
-  function playBoneCrack() {
-    playCue('bone_crack', { volume: 1.0, bus: 'sfx', track: false });
-  }
-
-  function playZombieRoar() {
-    activeRoarSource = playCue('zombie_roar', { volume: 1.0, bus: 'sfx', track: false });
-  }
+  function playBoneCrack() { playCue('bone_crack', { volume: 1.0, bus: 'sfx', track: false }); }
+  function playZombieRoar() { activeRoarSource = playCue('zombie_roar', { volume: 1.0, bus: 'sfx', track: false }); }
 
   function cutRoarAndAllSound() {
     if (!ctx) return;
     const now = ctx.currentTime;
     clockStopped = true;
     inDeadSilence = true;
-
     stopAllActiveSources();
     stopClockLoop();
     stopWindLoop();
-
     ambienceGain.gain.cancelScheduledValues(now);
     ambienceGain.gain.setValueAtTime(0.0001, now);
     sfxGain.gain.cancelScheduledValues(now);
     sfxGain.gain.setValueAtTime(0.0001, now);
-
     if (activeRoarSource) {
-      try {
-        activeRoarSource.stop(now);
-      } catch (_) {}
+      try { activeRoarSource.stop(now); } catch (_) {}
       activeRoarSource = null;
     }
   }
@@ -641,18 +499,17 @@ export function createAudioEngine() {
     if (!ctx || inDeadSilence) return;
     const now = ctx.currentTime;
 
-    if (!windSource && buffers.wind_loop) {
-      startWindLoop();
-    }
+    if (!windSource && buffers.wind_loop) startWindLoop();
     if (windGain) {
-      // Gently lifted for mobile speaker clarity
-      const targetWind = phaseInfo.isAct1
-        ? 0.16
-        : phaseInfo.isPhase3
-          ? 0.58
-          : phaseInfo.isPhase2
-            ? 0.46
-            : 0.36;
+      const targetWind = phaseInfo.isAct3Heroic
+        ? 0.62
+        : phaseInfo.isAct1
+          ? 0.16
+          : phaseInfo.isPhase3
+            ? 0.56
+            : phaseInfo.isPhase2
+              ? 0.44
+              : 0.34;
       windGain.gain.setTargetAtTime(targetWind, now, 0.25);
     }
 
@@ -660,21 +517,17 @@ export function createAudioEngine() {
       if (clockIsLoopFile) {
         ensureClockLoopPlaying();
         if (clockLoopGain) {
-          const targetGain = phaseInfo.isPhase3 ? 0.54 : phaseInfo.isPhase2 ? 0.42 : 0.34;
+          const targetGain = phaseInfo.isPhase3 ? 0.52 : phaseInfo.isPhase2 ? 0.40 : 0.32;
           clockLoopGain.gain.setTargetAtTime(targetGain, now, 0.4);
         }
       } else {
         const interval = phaseInfo.isPhase3 ? 0.58 : phaseInfo.isPhase2 ? 0.78 : 1.0;
         if (nextTickTime < now) nextTickTime = now + 0.04;
-
         while (nextTickTime < now + 0.12) {
           tickAccent = !tickAccent;
-          let vol = 0.34;
-          if (phaseInfo.isPhase3) {
-            vol = tickAccent ? 0.54 : 0.44;
-          } else if (phaseInfo.isPhase2) {
-            vol = tickAccent ? 0.42 : 0.30;
-          }
+          let vol = 0.32;
+          if (phaseInfo.isPhase3) vol = tickAccent ? 0.52 : 0.42;
+          else if (phaseInfo.isPhase2) vol = tickAccent ? 0.40 : 0.28;
           playCue('clock_tick', { volume: vol, rate: 1.0, bus: 'ambience', when: nextTickTime });
           nextTickTime += interval;
         }

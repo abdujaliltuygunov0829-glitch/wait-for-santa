@@ -1,34 +1,50 @@
-import { createCamera } from './camera.js';
-import { createScene } from './scene.js';
-import { createGun } from './gun.js';
-import { createThief } from './thief.js';
-import { createAudioEngine } from './audio.js';
-import { createClimax } from './climax.js';
-import { createOverlay } from './overlay.js';
+import * as THREE from 'three';
+import { createPhysicsWorld } from './physics/world.js';
+import { createRoom } from './scene/room.js';
+import { createProps } from './scene/props.js';
+import { createLighting } from './scene/lighting.js';
+import { createParticles } from './scene/particles.js';
+import { createPlayerCamera } from './player/camera.js';
+import { createSnowSniper } from './player/gun.js';
+import { createChimneyThief } from './entities/thief.js';
+import { createSantaClimax } from './entities/santa.js';
+import { createAudioEngine } from './audio/audio.js';
+import { createOverlay } from './ui/overlay.js';
 
 // =========================================================================
-// HIGH-DPI UNIFIED 2.5D CANVAS (capped DPR <= 2 for rock-solid 60 fps)
+// LIGHTWEIGHT 60 FPS WEBGL RENDERER (ACESFilmicToneMapping + FogExp2 + 1 Shadow Caster)
 // =========================================================================
 const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d', { alpha: false });
 const vignetteEl = document.getElementById('vignette');
 
-let dpr = Math.min(window.devicePixelRatio || 1, 2);
+const isCoarseTouch =
+  typeof window !== 'undefined' &&
+  window.matchMedia &&
+  window.matchMedia('(pointer: coarse) and (hover: none)').matches;
 
-function resizeCanvas() {
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.floor(window.innerWidth * dpr);
-  canvas.height = Math.floor(window.innerHeight * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-resizeCanvas();
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: !isCoarseTouch,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseTouch ? 1.75 : 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#04070c');
+scene.fog = new THREE.FogExp2('#070d16', 0.052);
 
 const urlParams = new URLSearchParams(window.location.search);
 const tParam = parseFloat(urlParams.get('t'));
 const urlStartTime = Number.isFinite(tParam) ? Math.max(0, Math.min(89.5, tParam)) : 0;
 
 // =========================================================================
-// WALL-CLOCK TIMELINE STATE (Single clean RAF loop, zero duplicate loops)
+// WALL-CLOCK TIMELINE STATE
 // =========================================================================
 let gameState = 'start'; // 'start' | 'playing' | 'climax' | 'ended'
 let assetsReady = false;
@@ -40,67 +56,81 @@ let hitStopUntilMs = 0;
 let blackoutTriggered = false;
 let sootBurstTriggered = false;
 let climaxTriggered = false;
+let debugEnabled = urlParams.get('debug') === '1';
 
 // =========================================================================
 // MODULES
 // =========================================================================
 const audio = createAudioEngine();
+const physics = createPhysicsWorld(scene);
+const roomRefs = createRoom(scene);
+const particles = createParticles(scene);
+const propsRefs = createProps(scene, roomRefs, physics, particles);
+const lighting = createLighting(scene, roomRefs, propsRefs);
 
-const camera = createCamera(canvas, vignetteEl, {
+const playerCam = createPlayerCamera(canvas, vignetteEl, {
   onFire: handlePlayerFire,
   onReload: handleManualReload,
-  onUserGesture: () => {
-    audio.unlock();
-  },
-  onClickDebug: (normPt) => {
-    if (sceneApi.isDebug()) {
-      console.log(`[debug coord] x: ${normPt.x.toFixed(3)}, y: ${normPt.y.toFixed(3)}`);
-    }
-  }
+  onUserGesture: () => audio.unlock()
 });
+scene.add(playerCam.camera);
 
-const sceneApi = createScene((aspect) => {
-  camera.setPlateAspect(aspect);
-});
+const gun = createSnowSniper(playerCam.camera);
 
-const gun = createGun();
-
-const thief = createThief(sceneApi, {
-  onTelegraph: (pan) => {
-    audio.playFloorCreak(pan);
-  },
+const thief = createChimneyThief(scene, propsRefs, physics, particles, {
+  onTelegraph: (pan) => audio.playFloorCreak(pan),
   onHit: (pan) => {
     overlay.showHitmarker();
     audio.playHitThwack(pan);
     audio.playThiefHiss(pan);
-    camera.addShake(11);
-    hitStopUntilMs = performance.now() + 35;
+    playerCam.addShake(0.085);
+    hitStopUntilMs = performance.now() + 32; // crisp ~30ms tactile hitstop
   },
   onGiftStolen: (pan) => {
     audio.playPaperRip(pan);
-    camera.addShake(9);
-    camera.addMissTension(0.18);
+    playerCam.addShake(0.075);
+    playerCam.addMissTension(0.18);
   },
-  onGlobeStolen: () => {
-    triggerFailureEnding();
-  }
+  onGlobeStolen: () => triggerFailureEnding()
 });
 
-const climax = createClimax({
+const santa = createSantaClimax(scene, {
   onDoorSmash: () => {
+    // 0.0s: Kill clock_tick & lingering thief SFX -> blast right front door open!
     audio.playDoorSmashAndKillClock();
+    propsRefs.smashDoor();
+    playerCam.addShake(0.22);
   },
-  onAxeImpact: () => {
+  onThiefRush: () => {
+    // 2.1s: Thief stumbles onto center rug under bright doorway light (olive skin revealed!)
+    thief.startAct3Rush();
+  },
+  onAxeChop: () => {
+    // 2.65s: THE HEAD CHOP! Physically sever Thief's head into live cannon-es rolling physics body!
     audio.playAxeThudAndSilence();
+    thief.triggerDecapitation();
+    playerCam.addShake(0.24);
+    hitStopUntilMs = performance.now() + 40;
   },
-  onBoneCrack: () => {
+  onSilenceStart: () => {
+    // 3.0s - 5.0s: Exact 2.0s dead-silent relief beat (already silenced on axe chop)
+  },
+  onNeckSnap: () => {
+    // 5.0s: Violent 180° neck snap!
     audio.playBoneCrack();
+    playerCam.addShake(0.11);
   },
-  onZombieRoar: () => {
+  onZombieLunge: () => {
+    // 5.25s: Cold under-light pops ON -> Zombie Santa full-body sprint lunge!
     audio.playZombieRoar();
+    playerCam.addShake(0.20);
   },
   onCutToBlack: () => {
+    // 6.40s: Slam to pure #000000 & cut roar tail abruptly
     audio.cutRoarAndAllSound();
+    overlay.setHardBlackout(true);
+    gun.setVisible(false);
+    playerCam.setEnabled(false);
   },
   onShowTrueEnding: () => {
     gameState = 'ended';
@@ -110,27 +140,25 @@ const climax = createClimax({
 
 const overlay = createOverlay(startGame, replayGame);
 
-// Preload all room plates, sprites, ending plates, and 14 SFX ArrayBuffers before ENTER unlocks
-Promise.all([
-  sceneApi.preloadPromise,
-  gun.preloadPromise,
-  thief.preloadPromise,
-  climax.preloadPromise,
-  audio.prefetchAll()
-]).then(() => {
+// Pre-fetch all 14 real SFX ArrayBuffers before ENTER unlocks
+audio.prefetchAll().then(() => {
   assetsReady = true;
   overlay.setEnterReady();
 });
 
 // =========================================================================
-// SHOOTING, INPUT BUFFERING & REACTIVE WORLD IMPACTS
+// REAL 3D PHYSICS SNOWBALL SHOOTING & RAYCAST TARGETING
 // =========================================================================
+const raycaster = new THREE.Raycaster();
+const centerNDC = new THREE.Vector2(0, 0);
+const activeSnowballs = [];
+
 function handleManualReload() {
   if (gameState !== 'playing') return;
   gun.triggerReload(() => audio.playGunPump());
 }
 
-function handlePlayerFire(screenX, screenY, aimNorm) {
+function handlePlayerFire() {
   if (gameState !== 'playing') return;
 
   if (!gun.canFire()) {
@@ -138,36 +166,88 @@ function handlePlayerFire(screenX, screenY, aimNorm) {
     return;
   }
 
-  // Register generous instant hit confirmation on the thief so fast shots never feel robbed
-  const isHit = thief.isShootable() ? thief.tryHit(aimNorm.x, aimNorm.y) : false;
-
-  const fired = gun.fire(
-    screenX,
-    screenY,
-    aimNorm,
-    isHit,
-    () => audio.playGunPump(),
-    (landedNorm, wasThiefHit) => {
-      // Trigger persistent surface reaction when flying snowball reaches the room geometry
-      if (!wasThiefHit) {
-        const res = sceneApi.registerSurfaceHit(landedNorm.x, landedNorm.y);
-        audio.playSurfaceImpact(res.surface, res.pan);
-      }
-    }
-  );
+  const fired = gun.fire(() => audio.playGunPump());
   if (!fired) return;
 
   overlay.pulseReticleFire();
   audio.playSnowShot();
-  camera.addShake(isHit ? 6 : 4);
+  playerCam.addShake(0.032);
 
-  if (!isHit && gameTime >= 4.0) {
-    camera.addMissTension(0.14);
+  // Compute aimed 3D point via center-screen raycast
+  raycaster.setFromCamera(centerNDC, playerCam.camera);
+  const shotDir = raycaster.ray.direction.clone().normalize();
+  const muzzlePos = gun.getMuzzleWorldPos();
+
+  let targetPt = new THREE.Vector3();
+  raycaster.ray.at(9.0, targetPt);
+
+  let hitType = 'miss';
+  let hitObject = null;
+
+  // 1. Check forgiving Chimney Thief hitbox first (instant generous hit confirmation!)
+  if (thief.isShootable()) {
+    const thiefHits = raycaster.intersectObject(thief.hitboxMesh, false);
+    if (thiefHits.length > 0) {
+      hitType = 'thief';
+      targetPt.copy(thiefHits[0].point);
+      thief.onShotHit(shotDir, targetPt);
+    }
+  }
+
+  // 2. Check 6 rigid-body wrapped gifts, pivoted Christmas tree branches & breakable baubles, or room walls
+  if (hitType === 'miss') {
+    const giftHits = raycaster.intersectObjects(propsRefs.giftMeshes, false);
+    const treeHits = raycaster.intersectObjects(propsRefs.treeHitTargets, false);
+    const roomHits = raycaster.intersectObject(roomRefs.roomGroup, true);
+
+    const closest = [];
+    if (giftHits.length > 0) closest.push({ dist: giftHits[0].distance, type: 'gift', hit: giftHits[0] });
+    if (treeHits.length > 0) closest.push({ dist: treeHits[0].distance, type: 'tree', hit: treeHits[0] });
+    if (roomHits.length > 0) closest.push({ dist: roomHits[0].distance, type: 'wall', hit: roomHits[0] });
+    closest.sort((a, b) => a.dist - b.dist);
+
+    if (closest.length > 0) {
+      hitType = closest[0].type;
+      hitObject = closest[0].hit.object;
+      targetPt.copy(closest[0].hit.point);
+    }
+  }
+
+  // Launch real 3D cannon-es snowball projectile from world-space sniper barrel tip!
+  const flightDir = new THREE.Vector3().subVectors(targetPt, muzzlePos);
+  const dist = Math.max(0.5, flightDir.length());
+  const speed = 26.0;
+  const flightTime = dist / speed;
+  // Slight gravity compensation so scoped shots land right on reticle!
+  const launchVel = flightDir.clone().normalize().multiplyScalar(speed);
+  launchVel.y += 0.5 * 9.82 * flightTime * 0.72;
+
+  const sbEntry = physics.spawnSnowball(muzzlePos, launchVel, (ev, entry) => {
+    if (entry.hitProcessed) return;
+    entry.hitProcessed = true;
+    const hitPos = new THREE.Vector3(entry.body.position.x, entry.body.position.y, entry.body.position.z);
+    particles.spawnFrostBurst(hitPos, hitType === 'thief');
+    entry.life = entry.maxLife;
+  });
+
+  activeSnowballs.push({
+    entry: sbEntry,
+    eta: flightTime,
+    elapsed: 0,
+    resolved: false,
+    hitType,
+    hitObject,
+    targetPt: targetPt.clone(),
+    shotDir: shotDir.clone()
+  });
+
+  if (hitType !== 'thief' && gameTime >= 4.0) {
+    playerCam.addMissTension(0.12);
   }
 }
 
 // =========================================================================
-// LIFECYCLE & DEV SHORTCUTS (8, 9, D, R, ?t=85)
+// LIFECYCLE & DEV SHORTCUTS (8, 9 / ?t=85, R, D)
 // =========================================================================
 function setWallClockTo(targetSec) {
   const clamped = Math.max(0, Math.min(89.5, targetSec));
@@ -175,12 +255,11 @@ function setWallClockTo(targetSec) {
   gameTime = clamped;
   blackoutTriggered = clamped >= 4.0;
   sootBurstTriggered = clamped >= 5.5;
-  camera.setPhase3Tension(clamped >= 70 ? (clamped - 70) / 20 : 0);
+  playerCam.setPhase3Tension(clamped >= 70 ? (clamped - 70) / 20 : 0);
 }
 
 function startGame() {
   if (!assetsReady) return;
-  // Synchronous iOS/Android audio unlock BEFORE any async work
   audio.unlock();
   overlay.hideStart();
   overlay.hideEnding();
@@ -198,12 +277,16 @@ function beginRun(startAtSec = 0) {
   pausedAtMs = null;
   hitStopUntilMs = 0;
   climaxTriggered = false;
+  activeSnowballs.length = 0;
 
-  sceneApi.reset();
-  camera.reset();
+  physics.clearTransientBodies();
+  propsRefs.reset();
+  lighting.reset();
+  particles.reset();
+  playerCam.reset();
   gun.reset();
   thief.reset();
-  climax.reset();
+  santa.reset();
   audio.reset();
 
   setWallClockTo(startAtSec);
@@ -211,35 +294,34 @@ function beginRun(startAtSec = 0) {
   overlay.setReticleVisible(true);
   overlay.setReticleOnTarget(false);
   gun.setHudVisible(true);
-  camera.setEnabled(true);
-  camera.requestLock();
+  playerCam.setEnabled(true);
+  playerCam.requestLock();
 }
 
 function triggerFailureEnding() {
   if (gameState === 'ended') return;
   gameState = 'ended';
-  camera.setEnabled(false);
+  playerCam.setEnabled(false);
   gun.setHudVisible(false);
   audio.cutRoarAndAllSound();
   overlay.showFailedEnding();
 }
 
-function triggerClimax(nowMs) {
+function triggerClimax() {
   if (climaxTriggered) return;
   climaxTriggered = true;
   gameState = 'climax';
 
-  camera.setEnabled(false);
   overlay.setReticleVisible(false);
   gun.setHudVisible(false);
-  climax.start(nowMs);
+  playerCam.setEnabled(false); // keeps camera updating via cinematic look-at without combat inputs
+  santa.start();
 }
 
 document.addEventListener('visibilitychange', () => {
   if (gameState !== 'playing') return;
-  if (document.hidden) {
-    pausedAtMs = performance.now();
-  } else if (pausedAtMs !== null) {
+  if (document.hidden) pausedAtMs = performance.now();
+  else if (pausedAtMs !== null) {
     runStartMs += performance.now() - pausedAtMs;
     pausedAtMs = null;
   }
@@ -261,33 +343,44 @@ window.addEventListener('keydown', (e) => {
       setWallClockTo(3.5);
     }
   } else if (e.key === 'd' || e.key === 'D') {
-    const on = sceneApi.toggleDebug();
-    console.log(`[wait-for-santa] Calibration overlay: ${on ? 'ON' : 'OFF'}`);
+    debugEnabled = !debugEnabled;
+    physics.setDebugVisible(debugEnabled);
+    if (!debugEnabled) overlay.setDebugHud(false);
   } else if ((e.key === 'r' || e.key === 'R') && gameState === 'playing') {
     handleManualReload();
   }
 });
 
-window.addEventListener('resize', resizeCanvas);
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  playerCam.handleResize();
+});
 
 // =========================================================================
-// SINGLE FIXED-CLAMPED MAIN RENDER & WALL-CLOCK LOOP
+// MAIN 3D ANIMATION & PHYSICS LOOP
 // =========================================================================
 let lastFrameMs = performance.now();
+let fpsAccum = 0;
+let fpsFrames = 0;
+let currentFps = 60;
 
-function frame(nowMs) {
-  requestAnimationFrame(frame);
+function animate(nowMs) {
+  requestAnimationFrame(animate);
 
-  // Clean fixed-timestep clamp so tab switches or frame hiccups never cause jumps
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
   const elapsedSec = nowMs / 1000;
-  const viewW = window.innerWidth;
-  const viewH = window.innerHeight;
 
-  if (gameState === 'climax' || (gameState === 'ended' && climax.isActive())) {
-    climax.updateAndRender(ctx, nowMs, viewW, viewH, camera, sceneApi, vignetteEl);
-    return;
+  // FPS counter for 'D' debug overlay
+  fpsAccum += dt;
+  fpsFrames++;
+  if (fpsAccum >= 0.4) {
+    currentFps = Math.round(fpsFrames / fpsAccum);
+    fpsAccum = 0;
+    fpsFrames = 0;
+    if (debugEnabled) {
+      overlay.setDebugHud(true, `FPS: ${currentFps} | Bodies: ${physics.getBodyCount()} | t: ${gameTime.toFixed(1)}s`);
+    }
   }
 
   if (gameState === 'playing' && pausedAtMs === null) {
@@ -296,70 +389,116 @@ function frame(nowMs) {
     if (!blackoutTriggered && gameTime >= 4.0) {
       blackoutTriggered = true;
       audio.playPowerOut();
-      camera.addShake(15);
+      playerCam.addShake(0.14);
     }
 
     if (!sootBurstTriggered && gameTime >= 5.5) {
       sootBurstTriggered = true;
-      sceneApi.spawnChimneyBurst();
+      particles.spawnSootBurst(roomRefs.chimneyMouthPos, 24);
     }
 
     if (gameTime >= 90.0) {
-      triggerClimax(nowMs);
-      climax.updateAndRender(ctx, nowMs, viewW, viewH, camera, sceneApi, vignetteEl);
-      return;
+      triggerClimax();
     }
   }
 
+  // Hitstop freeze frame (~30-40ms on snowball thief hit or axe decapitation)
   if (nowMs < hitStopUntilMs) {
+    renderer.render(scene, playerCam.camera);
     return;
   }
 
+  // Step real cannon-es physics world!
+  physics.step(dt);
+
+  // Update flying snowball trails & arrival reactions on gifts/branches/baubles
+  for (let i = activeSnowballs.length - 1; i >= 0; i--) {
+    const sb = activeSnowballs[i];
+    sb.elapsed += dt;
+    if (sb.entry.mesh && sb.entry.life < sb.entry.maxLife) {
+      particles.spawnTrailFlake(sb.entry.mesh.position);
+    }
+    if (!sb.resolved && sb.elapsed >= sb.eta) {
+      sb.resolved = true;
+      const pan = Math.max(-0.95, Math.min(0.95, sb.targetPt.x / 3.8));
+      if (sb.hitType === 'gift' && sb.hitObject) {
+        propsRefs.hitGift(sb.hitObject.userData.giftIndex, sb.targetPt, sb.shotDir);
+        audio.playSurfaceImpact('gift', pan);
+        particles.spawnFrostBurst(sb.targetPt, false);
+      } else if (sb.hitType === 'tree' && sb.hitObject) {
+        const res = propsRefs.hitTreeObject(sb.hitObject, sb.targetPt, sb.shotDir, () => {
+          audio.playSurfaceImpact('bauble', pan);
+        });
+        if (res) audio.playSurfaceImpact(res, pan);
+        particles.spawnFrostBurst(sb.targetPt, false);
+      } else if (sb.hitType === 'wall') {
+        particles.spawnFrostBurst(sb.targetPt, false);
+      }
+      sb.entry.life = sb.entry.maxLife;
+    }
+    if (sb.resolved) activeSnowballs.splice(i, 1);
+  }
+
+  const santaPhase = santa.getSubPhase();
   const isAct1 = gameState === 'start' || (gameState === 'playing' && gameTime < 4.0);
   const isBlackoutFlicker = gameState === 'playing' && gameTime >= 4.0 && gameTime < 4.25;
   const isAct2 = gameState === 'playing' && gameTime >= 4.25 && gameTime < 90.0;
   const isPhase2 = isAct2 && gameTime >= 40.0 && gameTime < 70.0;
   const isPhase3 = isAct2 && gameTime >= 70.0;
+  const isAct3Heroic = gameState === 'climax' && santaPhase === 'heroic';
+  const isAct3Silence = gameState === 'climax' && santaPhase === 'silence';
+  const isAct4 = gameState === 'climax' && (santaPhase === 'zombie' || santaPhase === 'blackout');
 
   const phaseInfo = {
     isAct1,
     isBlackoutFlicker,
     isAct2,
     isPhase2,
-    isPhase3
+    isPhase3,
+    isAct3Heroic,
+    isAct3Silence,
+    isAct4,
+    zombieFacePos: isAct4 ? santa.getFaceWorldPos() : null
   };
 
-  camera.setAct1Mode(isAct1);
+  playerCam.setAct1Mode(isAct1);
   if (isPhase3) {
-    camera.setPhase3Tension(0.35 + ((gameTime - 70.0) / 20.0) * 0.65);
-  } else {
-    camera.setPhase3Tension(0);
+    playerCam.setPhase3Tension(0.35 + ((gameTime - 70.0) / 20.0) * 0.65);
+  } else if (gameState === 'playing') {
+    playerCam.setPhase3Tension(0);
   }
 
-  const camState = camera.update(dt, elapsedSec);
-  sceneApi.update(dt, phaseInfo);
-  thief.update(dt, gameTime, isAct2);
+  const sway = playerCam.update(dt, elapsedSec);
 
   if (gameState === 'playing') {
-    gun.update(dt);
-    // Execute buffered fire input seamlessly the instant reload/cooldown finishes
+    gun.update(dt, elapsedSec, sway);
     if (gun.consumeBufferedFire(nowMs)) {
-      handlePlayerFire(viewW * 0.5, viewH * 0.5, camState.reticleNorm);
+      handlePlayerFire();
     }
     overlay.setReticleReloading(gun.isReloading());
-    overlay.setReticleOnTarget(thief.isAimOverTarget(camState.reticleNorm.x, camState.reticleNorm.y));
+
+    // Brighten reticle when aiming at a shootable Chimney Thief
+    let aimingAtThief = false;
+    if (thief.isShootable()) {
+      raycaster.setFromCamera(centerNDC, playerCam.camera);
+      aimingAtThief = raycaster.intersectObject(thief.hitboxMesh, false).length > 0;
+    }
+    overlay.setReticleOnTarget(aimingAtThief);
+  } else if (gameState === 'climax') {
+    gun.update(dt, elapsedSec, sway);
+    santa.update(dt, playerCam, gun);
+  }
+
+  propsRefs.update(dt, elapsedSec);
+  lighting.update(gameTime, dt, phaseInfo);
+  particles.update(dt, playerCam.camera.quaternion, phaseInfo);
+  thief.update(dt, gameTime, isAct2);
+
+  if (gameState === 'playing' || gameState === 'climax') {
     audio.update(dt, gameTime, phaseInfo);
   }
 
-  ctx.clearRect(0, 0, viewW, viewH);
-  sceneApi.renderBackground(ctx, camState.plateRect, elapsedSec, gameTime, phaseInfo);
-  thief.render(ctx, camState.plateRect, sceneApi.isDebug());
-  sceneApi.renderAtmosphereForeground(ctx, camState.plateRect, elapsedSec, phaseInfo);
-  gun.renderProjectilesAndBursts(ctx);
-
-  if (gameState === 'playing') {
-    gun.renderGun(ctx, viewW, viewH, elapsedSec, camState.swayX, camState.swayY, camState.panX, isAct1);
-  }
+  renderer.render(scene, playerCam.camera);
 }
 
-requestAnimationFrame(frame);
+requestAnimationFrame(animate);

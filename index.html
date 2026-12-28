@@ -9,19 +9,26 @@
 </head>
 <body>
   <div id="app">
-    <!-- Unified High-DPI 2.5D Viewport (Gameplay + Seamless Climax) -->
     <canvas id="game-canvas"></canvas>
 
-    <!-- Subtle Film Grain -->
-    <div id="film-grain" aria-hidden="true"></div>
+    <!-- Optical Sniper Scope Lens Vignette (fades in smoothly during ADS) -->
+    <div id="scope-overlay" aria-hidden="true">
+      <div class="scope-lens">
+        <span class="scope-line scope-h-l"></span>
+        <span class="scope-line scope-h-r"></span>
+        <span class="scope-line scope-v-t"></span>
+        <span class="scope-line scope-v-b"></span>
+      </div>
+    </div>
 
-    <!-- Radial Horror Vignette -->
+    <!-- Subtle Film Grain & Radial Horror Vignette -->
+    <div id="film-grain" aria-hidden="true"></div>
     <div id="vignette" aria-hidden="true"></div>
 
-    <!-- Crisp 7px Centered Reticle Dot (only visible during active play) -->
+    <!-- Crisp 7px Centered Reticle Dot -->
     <div id="reticle" class="hidden" aria-hidden="true"></div>
 
-    <!-- Crisp White-Cyan X Hitmarker (180ms on confirmed hit) -->
+    <!-- Crisp White-Cyan X Hitmarker (180ms) -->
     <div id="hitmarker" aria-hidden="true">
       <span class="hm-arm hm-tl"></span>
       <span class="hm-arm hm-tr"></span>
@@ -29,7 +36,7 @@
       <span class="hm-arm hm-br"></span>
     </div>
 
-    <!-- Subtle Muted-Speaker Recovery Pill (shown only if AudioContext isn't running yet in strict WebViews) -->
+    <!-- Subtle Muted-Speaker Recovery Pill (WebView audio fallback) -->
     <button id="audio-unlock-btn" class="hidden" type="button" aria-label="Enable Audio">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -38,7 +45,10 @@
       </svg>
     </button>
 
-    <!-- 5 Discreet Stacked Snowball Chamber Indicators (bottom-right near blaster, zero text) -->
+    <!-- Optional Dev Debug Counter (D key only) -->
+    <div id="debug-hud" class="hidden" aria-hidden="true"></div>
+
+    <!-- 5 Discreet Stacked Snowball Chamber Indicators -->
     <div id="ammo-dots" class="hidden" aria-hidden="true">
       <span class="ammo-dot"></span>
       <span class="ammo-dot"></span>
@@ -47,20 +57,22 @@
       <span class="ammo-dot"></span>
     </div>
 
-    <!-- Multi-Touch Dual-Thumb Mobile Controls (shown ONLY on touch devices during gameplay) -->
+    <!-- Multi-Touch Mobile Controls (shown ONLY on coarse/no-hover touch devices) -->
     <div id="touch-controls" class="hidden" aria-hidden="true">
-      <!-- Bottom-left Virtual Joystick -->
       <div id="mobile-joystick">
         <div id="joystick-ring"></div>
         <div id="joystick-thumb"></div>
       </div>
 
-      <!-- Bottom-right Combat Cluster (FIRE + R reload) -->
       <div id="mobile-combat">
         <button id="mobile-reload-btn" type="button" aria-label="Reload">R</button>
+        <button id="mobile-scope-btn" type="button" aria-label="Scope">SCOPE</button>
         <button id="mobile-fire-btn" type="button" aria-label="Fire">FIRE</button>
       </div>
     </div>
+
+    <!-- Pure Black Slam Screen -->
+    <div id="blackout-cut" class="hidden" aria-hidden="true"></div>
 
     <!-- Minimal Start Screen -->
     <div id="start-screen" class="overlay-screen">

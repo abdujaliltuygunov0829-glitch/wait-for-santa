@@ -1,0 +1,350 @@
+// Lightweight cannon-es Real-Time 3D Physics World
+// Handles static room/fort colliders, dynamic snowballs, 6 rigid-body wrapped gifts,
+// detaching breakable tree baubles, spilling coal lumps, wood door splinters, and decapitated head body.
+
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+
+export function createPhysicsWorld(scene) {
+  const world = new CANNON.World();
+  world.gravity.set(0, -9.82, 0);
+  world.broadphase = new CANNON.SAPBroadphase(world);
+  world.allowSleep = true;
+
+  // Materials & contacts
+  const floorMat = new CANNON.Material('floor');
+  const giftMat = new CANNON.Material('gift');
+  const ballMat = new CANNON.Material('snowball');
+  const coalMat = new CANNON.Material('coal');
+  const headMat = new CANNON.Material('head');
+
+  world.addContactMaterial(new CANNON.ContactMaterial(floorMat, giftMat, { friction: 0.42, restitution: 0.18 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(giftMat, giftMat, { friction: 0.35, restitution: 0.25 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(floorMat, coalMat, { friction: 0.45, restitution: 0.42 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(floorMat, headMat, { friction: 0.36, restitution: 0.46 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(floorMat, ballMat, { friction: 0.2, restitution: 0.1 }));
+
+  const dynamicPairs = []; // { mesh, body, tag, life, maxLife, onCollide, hitProcessed }
+  const debugGroup = new THREE.Group();
+  debugGroup.visible = false;
+  scene.add(debugGroup);
+  const debugWireMat = new THREE.MeshBasicMaterial({ color: 0x38ff9c, wireframe: true, transparent: true, opacity: 0.55 });
+
+  function addDebugShape(shape, body) {
+    let geo;
+    if (shape instanceof CANNON.Box) {
+      geo = new THREE.BoxGeometry(shape.halfExtents.x * 2, shape.halfExtents.y * 2, shape.halfExtents.z * 2);
+    } else if (shape instanceof CANNON.Sphere) {
+      geo = new THREE.SphereGeometry(shape.radius, 8, 6);
+    } else {
+      return null;
+    }
+    const m = new THREE.Mesh(geo, debugWireMat);
+    m.userData.body = body;
+    debugGroup.add(m);
+    return m;
+  }
+
+  function addStaticBox(hx, hy, hz, x, y, z) {
+    const shape = new CANNON.Box(new CANNON.Vec3(hx, hy, hz));
+    const body = new CANNON.Body({ mass: 0, material: floorMat });
+    body.addShape(shape);
+    body.position.set(x, y, z);
+    world.addBody(body);
+    addDebugShape(shape, body);
+    return body;
+  }
+
+  // Static Room Colliders: floor, 4 walls (door wall leaves opening on right), fireplace mantel, tree trunk, pillow-fort lip
+  addStaticBox(5.5, 0.2, 5.0, 0, -0.2, 0.1);         // Hardwood floor
+  addStaticBox(0.2, 1.8, 4.0, -4.6, 1.7, 0.1);       // Left wall
+  addStaticBox(4.8, 1.8, 0.2, 0, 1.7, -3.6);         // Back wall
+  addStaticBox(4.8, 1.8, 0.2, 0, 1.7, 3.8);          // Behind-fort wall
+  addStaticBox(0.2, 1.8, 1.0, 4.6, 1.7, -2.65);      // Right wall (back of door)
+  addStaticBox(0.2, 1.8, 2.2, 4.6, 1.7, 1.65);       // Right wall (front of door)
+  addStaticBox(0.65, 0.78, 1.15, -3.9, 0.78, -1.1);  // Fireplace & mantel collider
+  addStaticBox(0.24, 1.4, 0.24, 0, 1.4, -2.35);      // Christmas tree trunk collider
+  addStaticBox(1.15, 0.22, 0.22, 0, 0.22, 1.52);     // Pillow-fort front parapet lip
+
+  // Register a dynamic rigid body synced to a Three.js Object3D
+  function registerDynamic(mesh, body, opts = {}) {
+    world.addBody(body);
+    const dbgMesh = addDebugShape(body.shapes[0], body);
+    const entry = {
+      mesh,
+      body,
+      dbgMesh,
+      tag: opts.tag || 'dynamic',
+      life: 0,
+      maxLife: opts.maxLife ?? Infinity,
+      removeMeshOnExpire: opts.removeMeshOnExpire ?? true,
+      onCollide: opts.onCollide || null,
+      hitProcessed: false
+    };
+
+    if (entry.onCollide) {
+      body.addEventListener('collide', (ev) => {
+        entry.onCollide(ev, entry);
+      });
+    }
+
+    dynamicPairs.push(entry);
+    return entry;
+  }
+
+  function removeEntry(entry) {
+    const idx = dynamicPairs.indexOf(entry);
+    if (idx !== -1) dynamicPairs.splice(idx, 1);
+    try {
+      world.removeBody(entry.body);
+    } catch (_) {}
+    if (entry.dbgMesh) {
+      debugGroup.remove(entry.dbgMesh);
+      entry.dbgMesh.geometry.dispose();
+    }
+    if (entry.removeMeshOnExpire && entry.mesh && entry.mesh.parent) {
+      entry.mesh.parent.remove(entry.mesh);
+    }
+  }
+
+  // Spawn a fast 3D physics snowball from sniper muzzle toward target direction
+  const snowballGeo = new THREE.SphereGeometry(0.052, 10, 8);
+  const snowballVisualMat = new THREE.MeshStandardMaterial({
+    color: '#eef8ff',
+    emissive: '#6cb8e8',
+    emissiveIntensity: 0.55,
+    roughness: 0.65
+  });
+
+  function spawnSnowball(startPos, velocityVec, onCollide) {
+    const mesh = new THREE.Mesh(snowballGeo, snowballVisualMat);
+    mesh.position.copy(startPos);
+    scene.add(mesh);
+
+    const body = new CANNON.Body({
+      mass: 0.35,
+      material: ballMat,
+      linearDamping: 0.04,
+      shape: new CANNON.Sphere(0.055)
+    });
+    body.position.set(startPos.x, startPos.y, startPos.z);
+    body.velocity.set(velocityVec.x, velocityVec.y, velocityVec.z);
+    body.userData = { isSnowball: true };
+
+    return registerDynamic(mesh, body, {
+      tag: 'snowball',
+      maxLife: 1.6,
+      removeMeshOnExpire: true,
+      onCollide
+    });
+  }
+
+  // Spawn a rigid-body wrapped gift synced to its Three.js Group
+  function createGiftBody(mesh, sizeVec, posVec, rotY) {
+    const body = new CANNON.Body({
+      mass: 1.4,
+      material: giftMat,
+      linearDamping: 0.32,
+      angularDamping: 0.42,
+      sleepSpeedLimit: 0.12,
+      sleepTimeLimit: 0.6,
+      shape: new CANNON.Box(new CANNON.Vec3(sizeVec.x * 0.5, sizeVec.y * 0.5, sizeVec.z * 0.5))
+    });
+    body.position.set(posVec.x, posVec.y, posVec.z);
+    body.quaternion.setFromEuler(0, rotY, 0);
+    body.userData = { isGift: true, giftMesh: mesh };
+    return registerDynamic(mesh, body, { tag: 'gift', maxLife: Infinity, removeMeshOnExpire: false });
+  }
+
+  // Spawn a falling breakable glass bauble (detaches from Christmas tree on snowball hit)
+  function spawnFallingBauble(mesh, worldPos, impulseVec, onFloorShatter) {
+    const body = new CANNON.Body({
+      mass: 0.18,
+      material: coalMat,
+      linearDamping: 0.08,
+      shape: new CANNON.Sphere(0.055)
+    });
+    body.position.set(worldPos.x, worldPos.y, worldPos.z);
+    body.velocity.set(impulseVec.x, impulseVec.y, impulseVec.z);
+
+    return registerDynamic(mesh, body, {
+      tag: 'bauble',
+      maxLife: 4.0,
+      removeMeshOnExpire: true,
+      onCollide: (ev, entry) => {
+        if (entry.hitProcessed) return;
+        // Shatter when striking floor/gifts with downward or brisk impact
+        if (entry.body.position.y < 0.25 || ev.contact.getImpactVelocityAlongNormal() > 1.8) {
+          entry.hitProcessed = true;
+          entry.life = entry.maxLife; // expire immediately
+          if (onFloorShatter) {
+            onFloorShatter(new THREE.Vector3(entry.body.position.x, Math.max(0.04, entry.body.position.y), entry.body.position.z));
+          }
+        }
+      }
+    });
+  }
+
+  // Spawn 3-5 physical cannon-es coal lumps spilling from the Chimney Thief's burlap sack (stay on floorboards!)
+  const coalGeo = new THREE.DodecahedronGeometry(0.045, 0);
+  const coalVisualMat = new THREE.MeshStandardMaterial({
+    color: '#17191d',
+    roughness: 0.82,
+    metalness: 0.18
+  });
+
+  function spawnSpilledCoal(originPos, count = 4) {
+    // Cap persistent floor coal lumps at 36 for 60 fps on mobile
+    const existingCoal = dynamicPairs.filter((p) => p.tag === 'coal');
+    if (existingCoal.length > 32) {
+      for (let i = 0; i < count && i < existingCoal.length; i++) {
+        removeEntry(existingCoal[i]);
+      }
+    }
+
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(coalGeo, coalVisualMat);
+      const s = 0.75 + Math.random() * 0.65;
+      m.scale.set(s, s * 0.85, s * 1.1);
+      m.position.copy(originPos);
+      scene.add(m);
+
+      const body = new CANNON.Body({
+        mass: 0.25,
+        material: coalMat,
+        linearDamping: 0.24,
+        angularDamping: 0.3,
+        sleepSpeedLimit: 0.1,
+        sleepTimeLimit: 0.8,
+        shape: new CANNON.Sphere(0.042 * s)
+      });
+      body.position.set(
+        originPos.x + (Math.random() - 0.5) * 0.25,
+        originPos.y + Math.random() * 0.2,
+        originPos.z + (Math.random() - 0.5) * 0.25
+      );
+      body.velocity.set(
+        (Math.random() - 0.5) * 3.4,
+        1.2 + Math.random() * 2.2,
+        (Math.random() - 0.5) * 3.4
+      );
+      body.angularVelocity.set(Math.random() * 10, Math.random() * 10, Math.random() * 10);
+
+      registerDynamic(m, body, { tag: 'coal', maxLife: 45, removeMeshOnExpire: true });
+    }
+  }
+
+  // Spawn cannon-es wood splinter shards when Santa smashes open the front door
+  const splinterMat = new THREE.MeshStandardMaterial({ color: '#4c321f', roughness: 0.84 });
+  function spawnDoorSplinters(doorCenterPos, count = 14) {
+    for (let i = 0; i < count; i++) {
+      const len = 0.20 + Math.random() * 0.36;
+      const w = 0.03 + Math.random() * 0.04;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.022, w), splinterMat);
+      m.position.copy(doorCenterPos);
+      scene.add(m);
+
+      const body = new CANNON.Body({
+        mass: 0.22,
+        material: coalMat,
+        linearDamping: 0.22,
+        angularDamping: 0.25,
+        shape: new CANNON.Box(new CANNON.Vec3(len * 0.5, 0.012, w * 0.5))
+      });
+      body.position.set(
+        doorCenterPos.x - 0.15,
+        0.55 + Math.random() * 1.35,
+        doorCenterPos.z + (Math.random() - 0.5) * 0.85
+      );
+      body.velocity.set(
+        -3.2 - Math.random() * 4.0,
+        1.0 + Math.random() * 2.5,
+        (Math.random() - 0.5) * 2.8
+      );
+      body.angularVelocity.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+      registerDynamic(m, body, { tag: 'splinter', maxLife: 18, removeMeshOnExpire: true });
+    }
+  }
+
+  // Spawn the severed Thief Head as a live cannon-es physics rigid body spinning & rolling across floorboards!
+  function spawnSeveredHead(headMesh, startWorldPos, launchVel) {
+    headMesh.position.copy(startWorldPos);
+    scene.add(headMesh);
+
+    const body = new CANNON.Body({
+      mass: 2.2,
+      material: headMat,
+      linearDamping: 0.14,
+      angularDamping: 0.12,
+      shape: new CANNON.Sphere(0.18)
+    });
+    body.position.set(startWorldPos.x, startWorldPos.y, startWorldPos.z);
+    body.velocity.set(launchVel.x, launchVel.y, launchVel.z);
+    body.angularVelocity.set(9.5, -12.0, 14.5);
+
+    return registerDynamic(headMesh, body, { tag: 'severed_head', maxLife: 30, removeMeshOnExpire: true });
+  }
+
+  function step(dt) {
+    world.step(1 / 60, dt, 3);
+
+    for (let i = dynamicPairs.length - 1; i >= 0; i--) {
+      const p = dynamicPairs[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        removeEntry(p);
+        continue;
+      }
+
+      if (p.mesh) {
+        p.mesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
+        p.mesh.quaternion.set(p.body.quaternion.x, p.body.quaternion.y, p.body.quaternion.z, p.body.quaternion.w);
+      }
+      if (p.dbgMesh && debugGroup.visible) {
+        p.dbgMesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
+        p.dbgMesh.quaternion.set(p.body.quaternion.x, p.body.quaternion.y, p.body.quaternion.z, p.body.quaternion.w);
+      }
+    }
+
+    if (debugGroup.visible) {
+      debugGroup.children.forEach((m) => {
+        if (m.userData.body && m.userData.body.mass === 0) {
+          const b = m.userData.body;
+          m.position.set(b.position.x, b.position.y, b.position.z);
+        }
+      });
+    }
+  }
+
+  function setDebugVisible(v) {
+    debugGroup.visible = v;
+  }
+
+  function clearTransientBodies() {
+    for (let i = dynamicPairs.length - 1; i >= 0; i--) {
+      const p = dynamicPairs[i];
+      if (p.tag !== 'gift') {
+        removeEntry(p);
+      }
+    }
+  }
+
+  function getBodyCount() {
+    return world.bodies.length;
+  }
+
+  return {
+    world,
+    spawnSnowball,
+    createGiftBody,
+    spawnFallingBauble,
+    spawnSpilledCoal,
+    spawnDoorSplinters,
+    spawnSeveredHead,
+    removeEntry,
+    step,
+    setDebugVisible,
+    clearTransientBodies,
+    getBodyCount
+  };
+}

@@ -1,0 +1,305 @@
+// Single-Shadow-Caster Dynamic Lighting System (Mobile 60 fps Budget)
+// Uses ONLY ONE shadow-casting SpotLight (1024x1024 PCFSoftShadowMap) switched dynamically
+// between Act 2 moonlight & Act 3 right-wall doorway backlight, plus non-shadow fill lights.
+
+import * as THREE from 'three';
+
+function createMoonShaftMesh(width, length, colorHex) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext('2d');
+  const v = g.createLinearGradient(0, 0, 0, 256);
+  v.addColorStop(0.0, 'rgba(156, 197, 242, 0.0)');
+  v.addColorStop(0.14, 'rgba(156, 197, 242, 0.65)');
+  v.addColorStop(0.68, 'rgba(143, 184, 230, 0.28)');
+  v.addColorStop(1.0, 'rgba(143, 184, 230, 0.0)');
+  g.fillStyle = v;
+  g.fillRect(0, 0, 128, 256);
+
+  g.globalCompositeOperation = 'destination-in';
+  const h = g.createLinearGradient(0, 0, 128, 0);
+  h.addColorStop(0.0, 'rgba(255,255,255,0)');
+  h.addColorStop(0.28, 'rgba(255,255,255,1)');
+  h.addColorStop(0.72, 'rgba(255,255,255,1)');
+  h.addColorStop(1.0, 'rgba(255,255,255,0)');
+  g.fillStyle = h;
+  g.fillRect(0, 0, 128, 256);
+
+  const mat = new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(c),
+    color: new THREE.Color(colorHex),
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+
+  const group = new THREE.Group();
+  const geo = new THREE.PlaneGeometry(width, length);
+  const p1 = new THREE.Mesh(geo, mat);
+  const p2 = new THREE.Mesh(geo, mat);
+  p2.rotation.y = Math.PI / 2;
+  group.add(p1, p2);
+  return { group, mat };
+}
+
+export function createLighting(scene, roomRefs, propsRefs) {
+  const hemi = new THREE.HemisphereLight(0xffe1b8, 0x261a12, 0.6);
+  scene.add(hemi);
+
+  // ONLY ONE SHADOW-CASTING LIGHT IN THE ENTIRE SCENE (1024x1024 PCFSoftShadowMap)
+  // Dynamically switches between Act 2 back-window moonlight and Act 3 right-wall doorway blizzard backlight!
+  const heroShadowSpot = new THREE.SpotLight(0x8fb8e6, 0, 16, Math.PI / 3.8, 0.45, 1.05);
+  heroShadowSpot.castShadow = true;
+  heroShadowSpot.shadow.mapSize.set(1024, 1024);
+  heroShadowSpot.shadow.bias = -0.0008;
+  scene.add(heroShadowSpot);
+  scene.add(heroShadowSpot.target);
+
+  // Non-shadow warm Act 1 & Act 3 heroic flicker-back lights
+  const warmLamp = new THREE.PointLight(0xffaa55, 6.2, 11.5, 1.5);
+  warmLamp.position.set(-3.55, 1.15, 1.45);
+  scene.add(warmLamp);
+
+  const fortFairyLight = new THREE.PointLight(0xffb45c, 2.2, 3.6, 1.8);
+  fortFairyLight.position.set(0, 0.95, 1.82);
+  scene.add(fortFairyLight);
+
+  const warmHearth = new THREE.PointLight(0xff8e42, 1.8, 8.5, 1.6);
+  warmHearth.position.set(-2.9, 0.85, -1.1);
+  scene.add(warmHearth);
+
+  const treeRgbLights = [
+    new THREE.PointLight(0xff3838, 1.8, 5.2, 1.8),
+    new THREE.PointLight(0x38ff7a, 1.5, 5.2, 1.8),
+    new THREE.PointLight(0x3a9cff, 1.6, 5.2, 1.8)
+  ];
+  treeRgbLights[0].position.set(-0.45, 1.6, -2.0);
+  treeRgbLights[1].position.set(0.45, 1.1, -1.95);
+  treeRgbLights[2].position.set(0.0, 2.1, -2.05);
+  treeRgbLights.forEach((l) => scene.add(l));
+
+  // Secondary non-shadow moonlight fill & volumetric window shafts
+  const moonFillR = new THREE.SpotLight(0x9cc5f2, 0, 13, Math.PI / 5.5, 0.45, 1.15);
+  moonFillR.position.set(1.55, 2.75, -4.8);
+  moonFillR.target.position.set(0.55, 0.0, 0.3);
+  scene.add(moonFillR, moonFillR.target);
+
+  const shaftL = createMoonShaftMesh(1.3, 4.9, '#8fb8e6');
+  shaftL.group.position.set(-1.15, 1.28, -1.65);
+  shaftL.group.rotation.set(0.76, 0, -0.18);
+  scene.add(shaftL.group);
+
+  const shaftR = createMoonShaftMesh(1.3, 4.9, '#9cc5f2');
+  shaftR.group.position.set(1.12, 1.28, -1.62);
+  shaftR.group.rotation.set(0.76, 0, 0.22);
+  scene.add(shaftR.group);
+
+  // Subtle cold glint on Hero Snow Globe
+  const globeGlint = new THREE.PointLight(0xb6dcff, 0, 2.4, 1.8);
+  globeGlint.position.set(0.22, 1.56, -1.36);
+  scene.add(globeGlint);
+
+  // Phase 3 dying crimson pulse
+  const emergencyPulse = new THREE.PointLight(0x9e1515, 0, 12, 1.5);
+  emergencyPulse.position.set(0, 2.9, 0.2);
+  scene.add(emergencyPulse);
+
+  // Act 3 doorway flood fill + volumetric shaft pouring from RIGHT wall door into center room
+  const doorwayFlood = new THREE.PointLight(0xd6ecff, 0, 13, 1.15);
+  doorwayFlood.position.set(4.95, 1.65, -1.05);
+  scene.add(doorwayFlood);
+
+  const doorShaft = createMoonShaftMesh(2.2, 5.6, '#d6ecff');
+  doorShaft.group.position.set(2.45, 1.15, -1.05);
+  doorShaft.group.rotation.set(0, 0, -1.16);
+  scene.add(doorShaft.group);
+
+  // Act 4 harsh cold icy-blue under-light (#a8d4ff) beneath Zombie Santa's face
+  const zombieUnderLight = new THREE.PointLight(0xa8d4ff, 0, 5.0, 1.3);
+  scene.add(zombieUnderLight);
+
+  let doorStrength = 0;
+
+  function update(gameTime, dt, phaseInfo) {
+    const {
+      isAct1,
+      isBlackoutFlicker,
+      isAct2,
+      isPhase3,
+      isAct3Heroic,
+      isAct3Silence,
+      isAct4,
+      zombieFacePos
+    } = phaseInfo;
+
+    if (isAct1) {
+      hemi.color.setHex(0xffdfb5);
+      hemi.groundColor.setHex(0x2d1d13);
+      hemi.intensity = 0.65;
+
+      warmLamp.intensity = 6.2 + Math.sin(gameTime * 3.1) * 0.14;
+      fortFairyLight.intensity = 2.3 + Math.sin(gameTime * 5.2) * 0.12;
+      warmHearth.intensity = 1.8;
+      roomRefs.lampShadeMat.emissiveIntensity = 1.45;
+      roomRefs.fortBulbMat.emissiveIntensity = 2.2;
+
+      treeRgbLights.forEach((l, i) => (l.intensity = 1.75 * (0.58 + 0.42 * Math.sin(gameTime * 3.5 + i * 2.1))));
+      propsRefs.setTreeLightsActive(true, gameTime, 1.0);
+      propsRefs.cabinWindowMat.emissiveIntensity = 1.3;
+
+      heroShadowSpot.color.setHex(0x8fb8e6);
+      heroShadowSpot.position.set(-1.55, 2.75, -4.8);
+      heroShadowSpot.target.position.set(-0.65, 0.0, 0.25);
+      heroShadowSpot.intensity = 1.6;
+      moonFillR.intensity = 1.4;
+      shaftL.mat.opacity = 0;
+      shaftR.mat.opacity = 0;
+      globeGlint.intensity = 0.4;
+      emergencyPulse.intensity = 0;
+      doorwayFlood.intensity = 0;
+      doorShaft.mat.opacity = 0;
+      zombieUnderLight.intensity = 0;
+      roomRefs.skyBackdropMat.color.setHex(0x16263a);
+      return;
+    }
+
+    if (isBlackoutFlicker) {
+      const flick = Math.sin(gameTime * 95) > 0.2 ? 1 : 0;
+      warmLamp.intensity = flick * 4.5;
+      fortFairyLight.intensity = flick * 2.0;
+      warmHearth.intensity = flick * 1.2;
+      roomRefs.lampShadeMat.emissiveIntensity = flick * 1.1;
+      roomRefs.fortBulbMat.emissiveIntensity = flick * 1.8;
+      treeRgbLights.forEach((l) => (l.intensity = flick * 1.3));
+      propsRefs.setTreeLightsActive(flick > 0, gameTime, 1.0);
+      hemi.intensity = flick ? 0.42 : 0.08;
+      return;
+    }
+
+    if (isAct2) {
+      warmLamp.intensity = 0;
+      fortFairyLight.intensity = 0;
+      warmHearth.intensity = 0;
+      roomRefs.lampShadeMat.emissiveIntensity = 0;
+      roomRefs.fortBulbMat.emissiveIntensity = 0;
+      treeRgbLights.forEach((l) => (l.intensity = 0));
+      propsRefs.setTreeLightsActive(false, gameTime, 0);
+      propsRefs.cabinWindowMat.emissiveIntensity = 0.2;
+
+      hemi.color.setHex(0x284468);
+      hemi.groundColor.setHex(0x060a10);
+      hemi.intensity = 0.36;
+
+      let boost = 1.0;
+      if (isPhase3) {
+        boost = 1.15 + 0.22 * (0.5 + 0.5 * Math.sin((gameTime - 70) * 1.5));
+        emergencyPulse.intensity = Math.max(0, Math.sin((gameTime - 70) * 2.2) - 0.35) * 1.8;
+      } else {
+        emergencyPulse.intensity = 0;
+      }
+
+      heroShadowSpot.color.setHex(0x8fb8e6);
+      heroShadowSpot.position.set(-1.55, 2.75, -4.8);
+      heroShadowSpot.target.position.set(-0.55, 0.0, 0.25);
+      heroShadowSpot.angle = Math.PI / 4.2;
+      heroShadowSpot.intensity = 13.5 * boost;
+
+      moonFillR.intensity = 10.5 * boost;
+      shaftL.mat.opacity = 0.085 * boost;
+      shaftR.mat.opacity = 0.092 * boost;
+      globeGlint.intensity = 1.45 + Math.sin(gameTime * 1.8) * 0.16;
+      doorwayFlood.intensity = 0;
+      doorShaft.mat.opacity = 0;
+      zombieUnderLight.intensity = 0;
+      roomRefs.skyBackdropMat.color.setHex(0x1e3552);
+      return;
+    }
+
+    // ACT 3 HEROIC (0.0 - 3.0s after 1:30): Switch heroShadowSpot to blinding right-wall doorway backlight
+    // + softly flicker Christmas tree RGB lights & warm hearth glow back ON!
+    if (isAct3Heroic) {
+      doorStrength = Math.min(1, doorStrength + dt * 5.0);
+      const warmFlick = 0.72 + 0.28 * Math.sin(gameTime * 22);
+
+      hemi.color.setHex(0x8bb4dc);
+      hemi.groundColor.setHex(0x221912);
+      hemi.intensity = 0.72 * doorStrength;
+
+      warmLamp.intensity = 3.8 * warmFlick;
+      warmHearth.intensity = 4.2 * warmFlick;
+      fortFairyLight.intensity = 0.8 * warmFlick;
+      roomRefs.lampShadeMat.emissiveIntensity = 1.0 * warmFlick;
+      roomRefs.fortBulbMat.emissiveIntensity = 0.9 * warmFlick;
+
+      treeRgbLights.forEach((l, i) => (l.intensity = 2.4 * warmFlick * (0.65 + 0.35 * Math.sin(gameTime * 5 + i))));
+      propsRefs.setTreeLightsActive(true, gameTime, 1.3 * warmFlick);
+      propsRefs.cabinWindowMat.emissiveIntensity = 1.4;
+
+      heroShadowSpot.color.setHex(0xd6ecff);
+      heroShadowSpot.position.set(6.0, 2.0, -1.05);
+      heroShadowSpot.target.position.set(-0.5, 0.2, -1.05);
+      heroShadowSpot.angle = Math.PI / 3.2;
+      heroShadowSpot.intensity = 52 * doorStrength;
+
+      doorwayFlood.intensity = 18 * doorStrength;
+      doorShaft.mat.opacity = 0.26 * doorStrength;
+      moonFillR.intensity = 6.0;
+      shaftL.mat.opacity = 0.04;
+      shaftR.mat.opacity = 0.04;
+      emergencyPulse.intensity = 0;
+      zombieUnderLight.intensity = 0;
+      roomRefs.skyBackdropMat.color.setHex(0xd6ecff);
+      roomRefs.snowGroundMat.emissive.setHex(0x88b4dc);
+      roomRefs.snowGroundMat.emissiveIntensity = 1.15;
+      return;
+    }
+
+    // ACT 3 SILENT RELIEF BEAT (3.0 - 5.0s): Warm lights gutter gently dimmer while cold doorway blizzard dominates
+    if (isAct3Silence) {
+      warmLamp.intensity *= Math.exp(-1.2 * dt);
+      warmHearth.intensity *= Math.exp(-1.1 * dt);
+      fortFairyLight.intensity = 0;
+      treeRgbLights.forEach((l) => (l.intensity *= Math.exp(-1.4 * dt)));
+      propsRefs.setTreeLightsActive(true, gameTime, Math.max(0.15, warmHearth.intensity / 4.2));
+
+      hemi.color.setHex(0x5278a4);
+      hemi.groundColor.setHex(0x0a1018);
+      hemi.intensity = 0.44;
+      heroShadowSpot.intensity = 42;
+      doorwayFlood.intensity = 14;
+      doorShaft.mat.opacity = 0.22;
+      zombieUnderLight.intensity = 0;
+      return;
+    }
+
+    // ACT 4 ZOMBIE SANTA REVEAL & LUNGE: Harsh cold icy-blue under-light (#a8d4ff) pops ON beneath his face!
+    if (isAct4) {
+      warmLamp.intensity = 0;
+      warmHearth.intensity = 0;
+      treeRgbLights.forEach((l) => (l.intensity = 0));
+      propsRefs.setTreeLightsActive(false, gameTime, 0);
+
+      hemi.intensity = 0.28;
+      heroShadowSpot.intensity = 28;
+      doorwayFlood.intensity = 9;
+      doorShaft.mat.opacity = 0.14;
+
+      if (zombieFacePos) {
+        zombieUnderLight.position.set(zombieFacePos.x, zombieFacePos.y - 0.32, zombieFacePos.z + 0.48);
+      }
+      zombieUnderLight.intensity = 11.5;
+    }
+  }
+
+  function reset() {
+    doorStrength = 0;
+    roomRefs.snowGroundMat.emissive.setHex(0x1c3048);
+    roomRefs.snowGroundMat.emissiveIntensity = 0.55;
+    roomRefs.skyBackdropMat.color.setHex(0x16263a);
+  }
+
+  return { update, reset };
+}

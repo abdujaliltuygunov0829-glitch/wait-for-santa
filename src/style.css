@@ -20,10 +20,8 @@ body {
   font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
   touch-action: none;
   overscroll-behavior: none;
-  -webkit-touch-callout: none;
 }
 
-/* Hide OS cursor completely during the 1:30+ climax until end card fades in */
 body.hide-cursor,
 body.hide-cursor * {
   cursor: none !important;
@@ -36,7 +34,6 @@ body.hide-cursor * {
   overflow: hidden;
   background: #000000;
   touch-action: none;
-  overscroll-behavior: none;
 }
 
 #game-canvas {
@@ -44,20 +41,61 @@ body.hide-cursor * {
   width: 100%;
   height: 100%;
   touch-action: none;
-  will-change: transform;
 }
 
 /* =========================================================================
-   SUBTLE FILM GRAIN & RADIAL HORROR VIGNETTE (GPU-composited)
+   OPTICAL SNIPER SCOPE LENS VIGNETTE (ADS 64° -> 28°)
+   ========================================================================= */
+#scope-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(
+    circle at center,
+    rgba(160, 218, 255, 0.04) 0%,
+    rgba(130, 195, 245, 0.08) 31%,
+    rgba(8, 16, 26, 0.72) 35%,
+    rgba(0, 0, 0, 0.96) 44%
+  );
+  will-change: opacity;
+}
+
+.scope-lens {
+  position: relative;
+  width: min(68vmin, 520px);
+  height: min(68vmin, 520px);
+  border-radius: 50%;
+  border: 2px solid rgba(168, 218, 252, 0.34);
+  box-shadow:
+    inset 0 0 28px rgba(130, 200, 250, 0.22),
+    0 0 24px rgba(0, 0, 0, 0.9);
+}
+
+.scope-line {
+  position: absolute;
+  background: rgba(206, 238, 255, 0.55);
+}
+
+.scope-h-l { top: 50%; left: 6%; width: 38%; height: 1px; transform: translateY(-50%); }
+.scope-h-r { top: 50%; right: 6%; width: 38%; height: 1px; transform: translateY(-50%); }
+.scope-v-t { left: 50%; top: 6%; height: 38%; width: 1px; transform: translateX(-50%); }
+.scope-v-b { left: 50%; bottom: 6%; height: 38%; width: 1px; transform: translateX(-50%); }
+
+/* =========================================================================
+   FILM GRAIN & RADIAL HORROR VIGNETTE
    ========================================================================= */
 #film-grain {
   position: fixed;
   inset: -40px;
   z-index: 18;
   pointer-events: none;
-  opacity: 0.042;
+  opacity: 0.038;
   mix-blend-mode: overlay;
-  will-change: transform;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
   animation: grainShift 0.25s steps(3) infinite;
 }
@@ -89,7 +127,7 @@ body.hide-cursor * {
 }
 
 /* =========================================================================
-   CRISP 7px RETICLE DOT, X HITMARKER, AUDIO UNLOCK ICON & AMMO CHAMBER
+   RETICLE, HITMARKER, AUDIO UNLOCK, DEBUG HUD, AMMO DOTS
    ========================================================================= */
 #reticle {
   position: fixed;
@@ -100,12 +138,11 @@ body.hide-cursor * {
   transform: translate3d(-50%, -50%, 0);
   border-radius: 50%;
   background: #eef8ff;
-  border: 1.5px solid rgba(0, 0, 0, 0.75);
+  border: 1.5px solid rgba(0, 0, 0, 0.78);
   opacity: 0.92;
-  box-shadow: 0 0 6px rgba(156, 197, 242, 0.7);
+  box-shadow: 0 0 6px rgba(156, 197, 242, 0.72);
   pointer-events: none;
   z-index: 25;
-  will-change: transform, opacity;
   transition: transform 0.07s ease, opacity 0.14s ease, box-shadow 0.12s ease;
 }
 
@@ -134,7 +171,6 @@ body.hide-cursor * {
   pointer-events: none;
   z-index: 26;
   opacity: 0;
-  will-change: transform, opacity;
 }
 
 #hitmarker.active {
@@ -142,18 +178,9 @@ body.hide-cursor * {
 }
 
 @keyframes hitmarkerPop {
-  0% {
-    opacity: 1;
-    transform: translate3d(-50%, -50%, 0) scale(0.75);
-  }
-  35% {
-    opacity: 1;
-    transform: translate3d(-50%, -50%, 0) scale(1.2);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale(1.52);
-  }
+  0% { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(0.75); }
+  35% { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(1.2); }
+  100% { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(1.52); }
 }
 
 .hm-arm {
@@ -170,7 +197,6 @@ body.hide-cursor * {
 .hm-bl { bottom: 5px; left: 2px; transform: rotate(-45deg); }
 .hm-br { bottom: 5px; right: 2px; transform: rotate(45deg); }
 
-/* Subtle muted-speaker recovery button (top-right, shown only if AudioContext is still blocked) */
 #audio-unlock-btn {
   position: fixed;
   top: max(14px, env(safe-area-inset-top));
@@ -186,16 +212,23 @@ body.hide-cursor * {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  touch-action: manipulation;
-  animation: audioPulse 1.4s ease-in-out infinite alternate;
 }
 
-@keyframes audioPulse {
-  from { opacity: 0.65; }
-  to { opacity: 1; box-shadow: 0 0 12px rgba(156, 206, 250, 0.55); }
+#debug-hud {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  z-index: 32;
+  padding: 5px 9px;
+  font-family: monospace;
+  font-size: 12px;
+  color: #88ffc0;
+  background: rgba(5, 10, 14, 0.75);
+  border: 1px solid rgba(120, 255, 180, 0.35);
+  border-radius: 3px;
+  pointer-events: none;
 }
 
-/* 5 Stacked Frosted Snowball Chamber Indicators */
 #ammo-dots {
   position: fixed;
   right: max(18px, env(safe-area-inset-right));
@@ -220,27 +253,11 @@ body.is-touch-device #ammo-dots {
   transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.ammo-dot.kicked {
-  transform: translate3d(0, -6px, 0) scale(1.25);
-}
-
-.ammo-dot.spent {
-  opacity: 0.14;
-  transform: translate3d(0, 4px, 0) scale(0.68);
-  box-shadow: none;
-}
-
-#ammo-dots.empty .ammo-dot {
-  animation: ammoEmptyPulse 0.45s ease-in-out infinite alternate;
-}
-
-@keyframes ammoEmptyPulse {
-  from { opacity: 0.12; }
-  to { opacity: 0.44; }
-}
+.ammo-dot.kicked { transform: translate3d(0, -6px, 0) scale(1.25); }
+.ammo-dot.spent { opacity: 0.14; transform: translate3d(0, 4px, 0) scale(0.68); box-shadow: none; }
 
 /* =========================================================================
-   DUAL-THUMB MULTI-TOUCH CONTROLS (Touch devices ONLY; zero clutter on desktop)
+   MULTI-TOUCH MOBILE CONTROLS (Strictly hidden on desktop & touchscreen laptops)
    ========================================================================= */
 #touch-controls {
   position: fixed;
@@ -255,7 +272,6 @@ body.is-touch-device #touch-controls:not(.hidden) {
   display: block;
 }
 
-/* Bottom-left Virtual Joystick */
 #mobile-joystick {
   position: fixed;
   left: max(22px, env(safe-area-inset-left));
@@ -265,7 +281,6 @@ body.is-touch-device #touch-controls:not(.hidden) {
   border-radius: 50%;
   background: radial-gradient(circle, rgba(14, 22, 34, 0.46) 0%, rgba(8, 13, 22, 0.64) 100%);
   border: 1.5px solid rgba(176, 214, 248, 0.34);
-  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.55);
   pointer-events: auto;
   touch-action: none;
   display: flex;
@@ -279,7 +294,6 @@ body.is-touch-device #touch-controls:not(.hidden) {
   border-radius: 50%;
   border: 2px solid rgba(138, 212, 255, 0);
   pointer-events: none;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 #mobile-joystick.active #joystick-ring {
@@ -293,81 +307,91 @@ body.is-touch-device #touch-controls:not(.hidden) {
   border-radius: 50%;
   background: radial-gradient(circle at 38% 34%, rgba(220, 242, 255, 0.85) 0%, rgba(124, 174, 214, 0.62) 70%, rgba(44, 72, 102, 0.78) 100%);
   border: 1.5px solid rgba(215, 240, 255, 0.68);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-  will-change: transform;
   transform: translate3d(0, 0, 0);
 }
 
-/* Bottom-right Combat Cluster: FIRE + R reload */
 #mobile-combat {
   position: fixed;
-  right: max(20px, env(safe-area-inset-right));
+  right: max(18px, env(safe-area-inset-right));
   bottom: max(24px, env(safe-area-inset-bottom));
   display: flex;
   align-items: flex-end;
-  gap: 14px;
+  gap: 11px;
   pointer-events: none;
-  touch-action: none;
 }
 
-#mobile-fire-btn {
-  width: 82px;
-  height: 82px;
+#mobile-fire-btn,
+#mobile-scope-btn,
+#mobile-reload-btn {
   border-radius: 50%;
-  border: 1.5px solid rgba(196, 232, 255, 0.52);
-  background: radial-gradient(circle at 35% 30%, rgba(36, 62, 92, 0.68) 0%, rgba(12, 20, 32, 0.76) 100%);
-  color: rgba(235, 247, 255, 0.92);
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-indent: 0.16em;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), inset 0 0 12px rgba(156, 212, 255, 0.16);
   pointer-events: auto;
   touch-action: none;
   display: flex;
   align-items: center;
   justify-content: center;
+  color: rgba(235, 247, 255, 0.92);
+  font-weight: 700;
   transition: transform 0.08s ease, border-color 0.08s ease, background 0.08s ease;
 }
 
-#mobile-fire-btn.pressed,
-#mobile-fire-btn:active {
-  transform: scale(0.92);
-  border-color: rgba(220, 248, 255, 0.96);
-  background: radial-gradient(circle at 35% 30%, rgba(92, 168, 224, 0.72) 0%, rgba(28, 52, 82, 0.85) 100%);
-  box-shadow: 0 0 18px rgba(145, 222, 255, 0.55);
+#mobile-fire-btn {
+  width: 80px;
+  height: 80px;
+  border: 1.5px solid rgba(196, 232, 255, 0.52);
+  background: radial-gradient(circle at 35% 30%, rgba(36, 62, 92, 0.68) 0%, rgba(12, 20, 32, 0.76) 100%);
+  font-size: 0.76rem;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+}
+
+#mobile-scope-btn {
+  width: 58px;
+  height: 58px;
+  margin-bottom: 4px;
+  border: 1.5px solid rgba(182, 218, 248, 0.44);
+  background: rgba(14, 24, 38, 0.68);
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-indent: 0.1em;
+}
+
+#mobile-scope-btn.active {
+  border-color: rgba(165, 235, 255, 0.95);
+  background: rgba(58, 128, 185, 0.72);
+  box-shadow: 0 0 14px rgba(145, 222, 255, 0.55);
 }
 
 #mobile-reload-btn {
-  width: 48px;
-  height: 48px;
+  width: 46px;
+  height: 46px;
   margin-bottom: 6px;
-  border-radius: 50%;
   border: 1.5px solid rgba(182, 218, 248, 0.42);
   background: rgba(12, 20, 32, 0.66);
-  color: rgba(220, 238, 255, 0.86);
-  font-size: 0.82rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
-  pointer-events: auto;
-  touch-action: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.08s ease, border-color 0.08s ease;
+  font-size: 0.80rem;
 }
 
-#mobile-reload-btn.pressed,
-#mobile-reload-btn:active {
-  transform: scale(0.9);
-  border-color: rgba(220, 248, 255, 0.92);
+#mobile-fire-btn.pressed,
+#mobile-reload-btn.pressed {
+  transform: scale(0.92);
+  border-color: rgba(220, 248, 255, 0.95);
 }
 
 /* =========================================================================
-   START & ENDING OVERLAYS
+   BLACKOUT SLAM & START / ENDING OVERLAYS
    ========================================================================= */
+#blackout-cut {
+  position: fixed;
+  inset: 0;
+  background: #000000;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.04s linear;
+}
+
+#blackout-cut.active { opacity: 1; }
+
 .overlay-screen {
   position: fixed;
   inset: 0;
@@ -376,22 +400,13 @@ body.is-touch-device #touch-controls:not(.hidden) {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: radial-gradient(
-    circle at 50% 45%,
-    rgba(9, 13, 20, 0.56) 0%,
-    rgba(3, 5, 8, 0.88) 76%
-  );
+  background: radial-gradient(circle at 50% 45%, rgba(9, 13, 20, 0.56) 0%, rgba(3, 5, 8, 0.88) 76%);
   opacity: 1;
   transition: opacity 0.65s ease;
 }
 
-.overlay-screen.solid-bg {
-  background: #000000;
-}
-
-.overlay-screen.fade-in-start {
-  opacity: 0;
-}
+.overlay-screen.solid-bg { background: #000000; }
+.overlay-screen.fade-in-start { opacity: 0; }
 
 .overlay-card {
   display: flex;
@@ -412,21 +427,13 @@ body.is-touch-device #touch-controls:not(.hidden) {
   line-height: 1.15;
 }
 
-.title.failed {
-  color: #e2b8b8;
-  text-shadow: 0 0 26px rgba(180, 40, 40, 0.45), 0 4px 18px rgba(0, 0, 0, 0.95);
-}
-
-.title.survived {
-  color: #d8ecff;
-  text-shadow: 0 0 32px rgba(143, 184, 230, 0.45), 0 4px 18px rgba(0, 0, 0, 0.95);
-}
+.title.failed { color: #e2b8b8; text-shadow: 0 0 26px rgba(180, 40, 40, 0.45), 0 4px 18px rgba(0, 0, 0, 0.95); }
+.title.survived { color: #d8ecff; text-shadow: 0 0 32px rgba(143, 184, 230, 0.45), 0 4px 18px rgba(0, 0, 0, 0.95); }
 
 .subtitle {
   font-size: clamp(0.9rem, 2.2vw, 1.08rem);
   letter-spacing: 0.14em;
   color: rgba(214, 228, 244, 0.78);
-  font-weight: 400;
 }
 
 .primary-btn {
@@ -445,23 +452,6 @@ body.is-touch-device #touch-controls:not(.hidden) {
   transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
 }
 
-.primary-btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
-.primary-btn:hover:not(:disabled),
-.primary-btn:focus-visible:not(:disabled) {
-  background: rgba(34, 52, 74, 0.88);
-  border-color: rgba(196, 224, 252, 0.85);
-  box-shadow: 0 0 22px rgba(143, 184, 230, 0.32);
-  outline: none;
-}
-
-.primary-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.hidden {
-  display: none !important;
-}
+.primary-btn:disabled { opacity: 0.55; cursor: wait; }
+.primary-btn:hover:not(:disabled) { background: rgba(34, 52, 74, 0.88); border-color: rgba(196, 224, 252, 0.85); }
+.hidden { display: none !important; }

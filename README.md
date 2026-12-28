@@ -1,22 +1,21 @@
-# Wait for Santa
+# Wait for Santa (`v2-3d`)
 
 > **Protect the gifts. Guard the globe.**
 
-A standalone, responsive 2.5D photorealistic first-person psychological horror browser game built with Vanilla JavaScript, HTML5 high-DPI Canvas, Web Audio API, and Vite.
+A standalone, responsive real-time 3D psychological horror browser game built with Vanilla Three.js, `cannon-es` physics, Web Audio API, and Vite.
 
-Survive 90 seconds in the dark living room. Listen carefully to the creaks, watch the shadows, and keep the Chimney Thief away from the gifts and the hanging Snow Globe until midnight.
+Hide prone inside your living-room pillow castle for 90 seconds with a scoped Snow-Sniper Blaster. Listen to the floorboards, watch the moonlight shadows, and fend off the Chimney Thief until midnight.
 
 ## Controls
 
 - **Desktop (PC):**
-  - Move mouse / drag to look across the full room (Pointer Lock with `Esc`-safe cursor-parallax & drag fallback)
-  - **Left Click** — Fire snowball blaster
-  - **R** — Manual pump-action reload (also reloads automatically when empty)
-- **Mobile / Touch (Dual-Thumb Multi-Touch):**
-  - **Bottom-left Virtual Joystick** — Smooth continuous pan/aim (simultaneous with shooting)
-  - **Bottom-right `FIRE` button** — Instant zero-lag snowball shot
-  - **Bottom-right `R` button** — Manual pump-action reload
-  - *(Direct screen drag & quick tap are also supported)*
+  - Move mouse / drag to look across the living room (Pointer Lock with `Esc`-safe drag fallback)
+  - **Left Click** — Fire physics snowball
+  - **Right Click** (hold) or **Shift / Q** — Optical Sniper Scope (ADS zoom)
+  - **R** — Manual pump/bolt reload (auto-reloads when empty)
+- **Mobile / Touch (Multi-Touch):**
+  - **Bottom-left Virtual Joystick** — Smooth continuous aim
+  - **Bottom-right `FIRE`, `SCOPE`, and `R`** — Shoot, toggle optical zoom, and reload simultaneously
 
 ## Local Development
 
@@ -31,4 +30,4 @@ npm run dev
 npm run build
 ```
 
-Static output is emitted to `dist/` with relative asset paths (`base: './'`), ready for GitHub Pages or Cloudflare Pages.
+Static output is emitted to `dist/` with relative asset paths (`base: './'`).
