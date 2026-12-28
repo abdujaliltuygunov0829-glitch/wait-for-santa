@@ -16,17 +16,18 @@ export function createPlayerCamera(canvas, vignetteEl, callbacks = {}) {
   const standPos = new THREE.Vector3(0.0, 1.58, 1.85);
   camera.position.copy(pronePos);
 
-  // Strict mobile detection (fixes touchscreen Windows laptops showing mobile buttons!)
-  let isTouchMode =
+  // Default touch-UI visibility strictly to primary touch-only devices; switches two-way via PointerEvent.pointerType
+  let isTouchUI =
     typeof window !== 'undefined' &&
     window.matchMedia &&
     window.matchMedia('(pointer: coarse) and (hover: none)').matches;
+  let lastTouchEventMs = -9999;
 
   function applyTouchMode(on) {
-    isTouchMode = on;
+    isTouchUI = on;
     document.body.classList.toggle('is-touch-device', on);
   }
-  applyTouchMode(isTouchMode);
+  applyTouchMode(isTouchUI);
 
   // Wide horizontal ±110° look covering left fireplace -> center tree -> right front door
   const YAW_LIMIT = THREE.MathUtils.degToRad(110);
@@ -79,7 +80,7 @@ export function createPlayerCamera(canvas, vignetteEl, callbacks = {}) {
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
   function requestLock() {
-    if (!enabled || isTouchMode) return;
+    if (!enabled) return;
     if (performance.now() < escGraceUntil) return;
     if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
       try {
@@ -100,27 +101,33 @@ export function createPlayerCamera(canvas, vignetteEl, callbacks = {}) {
   document.addEventListener('pointerlockchange', () => {
     const was = pointerLocked;
     pointerLocked = document.pointerLockElement === canvas;
-    if (was && !pointerLocked) {
+    if (pointerLocked) {
+      // Active Pointer Lock always hides mobile touch controls
+      applyTouchMode(false);
+    } else if (was) {
       escGraceUntil = performance.now() + 600;
     }
   });
 
-  // Switch dynamically to touch UI ONLY if a real touchstart fires without desktop pointer lock
+  // Two-way dynamic input mode via PointerEvent.pointerType (touch shows mobile UI; mouse hides it again!)
   window.addEventListener(
-    'touchstart',
-    () => {
-      if (!pointerLocked && !isTouchMode) {
-        applyTouchMode(true);
+    'pointerdown',
+    (e) => {
+      if (e.pointerType === 'touch') {
+        lastTouchEventMs = performance.now();
+        if (!pointerLocked && !isTouchUI) applyTouchMode(true);
+      } else if (e.pointerType === 'mouse') {
+        if (isTouchUI) applyTouchMode(false);
       }
     },
-    { passive: true }
+    { passive: true, capture: true }
   );
 
-  // Prevent context menu on right-click so Right-Click scopes cleanly
+  // Prevent context menu on right-click so Right-Click scopes cleanly on all devices
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // =========================================================================
-  // DESKTOP CONTROLS (Pointer Lock + Esc-safe Drag, LMB Fire, RMB Scope)
+  // DESKTOP CONTROLS (Always active regardless of navigator.maxTouchPoints!)
   // =========================================================================
   window.addEventListener('mousemove', (e) => {
     if (!enabled || cinematicOverride) return;
@@ -147,6 +154,10 @@ export function createPlayerCamera(canvas, vignetteEl, callbacks = {}) {
 
   canvas.addEventListener('mousedown', (e) => {
     if (!enabled || cinematicOverride) return;
+    // Ignore synthetic compat mousedown fired right after a real touch tap
+    if (performance.now() - lastTouchEventMs < 450) return;
+
+    if (isTouchUI) applyTouchMode(false);
     if (callbacks.onUserGesture) callbacks.onUserGesture();
 
     if (e.button === 2) {
@@ -485,7 +496,7 @@ export function createPlayerCamera(canvas, vignetteEl, callbacks = {}) {
 
   return {
     camera,
-    isTouchMode: () => isTouchMode,
+    isTouchMode: () => isTouchUI,
     requestLock,
     exitLock,
     setEnabled,

@@ -258,21 +258,21 @@ function setWallClockTo(targetSec) {
   playerCam.setPhase3Tension(clamped >= 70 ? (clamped - 70) / 20 : 0);
 }
 
-function startGame() {
+function startGame(opts = {}) {
   if (!assetsReady) return;
   audio.unlock();
   overlay.hideStart();
   overlay.hideEnding();
-  beginRun(urlStartTime);
+  beginRun(urlStartTime, !opts.isTouch);
 }
 
-function replayGame() {
+function replayGame(opts = {}) {
   audio.unlock();
   overlay.hideEnding();
-  beginRun(0);
+  beginRun(0, !opts.isTouch);
 }
 
-function beginRun(startAtSec = 0) {
+function beginRun(startAtSec = 0, tryPointerLock = true) {
   gameState = 'playing';
   pausedAtMs = null;
   hitStopUntilMs = 0;
@@ -295,7 +295,9 @@ function beginRun(startAtSec = 0) {
   overlay.setReticleOnTarget(false);
   gun.setHudVisible(true);
   playerCam.setEnabled(true);
-  playerCam.requestLock();
+  if (tryPointerLock) {
+    playerCam.requestLock();
+  }
 }
 
 function triggerFailureEnding() {

@@ -20,16 +20,18 @@ export function createOverlay(onEnter, onReplay) {
     const now = performance.now();
     if (now - lastEnterMs < 400) return;
     lastEnterMs = now;
-    if (e && e.type === 'touchend') e.preventDefault();
-    if (onEnter) onEnter();
+    const isTouch = e && e.type === 'touchend';
+    if (isTouch) e.preventDefault();
+    if (onEnter) onEnter({ isTouch });
   };
 
   const handleReplay = (e) => {
     const now = performance.now();
     if (now - lastReplayMs < 400) return;
     lastReplayMs = now;
-    if (e && e.type === 'touchend') e.preventDefault();
-    if (onReplay) onReplay();
+    const isTouch = e && e.type === 'touchend';
+    if (isTouch) e.preventDefault();
+    if (onReplay) onReplay({ isTouch });
   };
 
   enterBtn.addEventListener('touchend', handleEnter, { passive: false });
