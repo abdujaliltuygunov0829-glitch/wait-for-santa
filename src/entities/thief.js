@@ -1,35 +1,11 @@
-// The Chimney Thief — Enlarged Articulated 3D Predator Rig + Moonlight Rim + Live Decapitation (v2-3d Pass 2)
-// IP-safe original creature: enlarged ~1.15x, curved hunched spine, elongated clawed arms,
-// pale-blue moonlight rim light so his silhouette, burlap sack & mottled olive-green skin stay readable.
+// The Chimney Thief — Tier 2 Zero-Primitive-Shape 2K Billboard Sprite Entity (v2-3d)
+// Strictly ZERO CylinderGeometry / SphereGeometry / ConeGeometry body meshes!
+// Uses 2K transparent PNG cutouts (thief_stalk.png, thief_lunge.png, thief_recoil.png)
+// with grounded contact shadow, lively procedural scurry/hop/lean, cannon-es coal spill,
+// and real 3D decapitation splitting thief_lunge.png at the neck into a live rolling cannon-es head!
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-
-function createMottledOliveTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#53643f';
-  g.fillRect(0, 0, 256, 256);
-  const tones = ['#39462a', '#68794d', '#283020', '#5b6844'];
-  for (let i = 0; i < 380; i++) {
-    g.fillStyle = tones[i % tones.length];
-    g.globalAlpha = 0.24;
-    g.beginPath();
-    g.arc(Math.random() * 256, Math.random() * 256, 4 + Math.random() * 18, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.globalAlpha = 1;
-  g.fillStyle = '#14180f';
-  g.beginPath();
-  g.ellipse(92, 110, 20, 13, 0.1, 0, Math.PI * 2);
-  g.ellipse(164, 110, 20, 13, -0.1, 0, Math.PI * 2);
-  g.fill();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
 
 export async function loadThiefModel() {
   try {
@@ -43,165 +19,229 @@ export async function loadThiefModel() {
   }
 }
 
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function createContactShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 8, 64, 64, 60);
+  grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.85)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.48)');
+  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+// Slices thief_lunge.png cleanly at the neck/shoulder seam (ySplit = 0.43 from top)
+// producing (1) a headless collapsing lower body and (2) a soft-feathered upper head+hat for rolling physics!
+function buildDecapitationSplitTextures(lungeImg) {
+  if (!lungeImg) return { headlessTex: null, severedHeadTex: null };
+  const w = lungeImg.naturalWidth;
+  const h = lungeImg.naturalHeight;
+  const splitY = Math.round(h * 0.43);
+
+  // 1. Headless lower-body texture (same framing so zero pop on swap!)
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = w;
+  bCanvas.height = h;
+  const bg = bCanvas.getContext('2d');
+  bg.drawImage(lungeImg, 0, 0);
+  // Clear upper head region above the neck seam with a jagged feathered cut
+  bg.globalCompositeOperation = 'destination-out';
+  bg.fillStyle = '#000';
+  bg.fillRect(0, 0, w, splitY - 14);
+  const cutGrad = bg.createLinearGradient(0, splitY - 14, 0, splitY + 30);
+  cutGrad.addColorStop(0, 'rgba(0,0,0,1)');
+  cutGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  bg.fillStyle = cutGrad;
+  bg.fillRect(0, splitY - 14, w, 44);
+  const headlessTex = new THREE.CanvasTexture(bCanvas);
+  headlessTex.colorSpace = THREE.SRGBColorSpace;
+
+  // 2. Cropped upper head + drooping Santa hat (feathered edge + subtle dark neck cap so no hard paper square)
+  const size = 512;
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = size;
+  hCanvas.height = size;
+  const hg = hCanvas.getContext('2d');
+  // Crop centered around his hooded head & hat in thief_lunge.png (x: 0.24..0.84, y: 0.06..0.46)
+  hg.drawImage(lungeImg, w * 0.24, h * 0.06, w * 0.60, h * 0.40, 28, 24, size - 56, size - 64);
+
+  // Dark tattered neck shadow cap at bottom of severed head
+  hg.globalCompositeOperation = 'source-atop';
+  const neckCap = hg.createLinearGradient(0, size * 0.68, 0, size * 0.94);
+  neckCap.addColorStop(0, 'rgba(8, 10, 8, 0)');
+  neckCap.addColorStop(1, 'rgba(8, 10, 8, 0.92)');
+  hg.fillStyle = neckCap;
+  hg.fillRect(0, size * 0.68, size, size * 0.28);
+
+  // Soft radial edge feather so it never shows a rectangular card edge while tumbling
+  hg.globalCompositeOperation = 'destination-in';
+  const mask = hg.createRadialGradient(size * 0.5, size * 0.48, size * 0.24, size * 0.5, size * 0.5, size * 0.48);
+  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
+  mask.addColorStop(0.76, 'rgba(255,255,255,0.92)');
+  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
+  hg.fillStyle = mask;
+  hg.fillRect(0, 0, size, size);
+
+  const severedHeadTex = new THREE.CanvasTexture(hCanvas);
+  severedHeadTex.colorSpace = THREE.SRGBColorSpace;
+
+  return { headlessTex, severedHeadTex };
+}
+
+// Softly feathered elliptical floor decal from chimney_thief_revealed.jpg (only shown AFTER axe chop!)
+function buildRevealedFloorDecalTexture(img) {
+  if (!img) return null;
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  // Crop around the downed olive-green creature & spilled coal in chimney_thief_revealed.jpg
+  g.drawImage(img, img.naturalWidth * 0.14, img.naturalHeight * 0.30, img.naturalWidth * 0.78, img.naturalHeight * 0.66, 0, 0, size, size);
+
+  g.globalCompositeOperation = 'destination-in';
+  const mask = g.createRadialGradient(size * 0.5, size * 0.52, size * 0.18, size * 0.5, size * 0.52, size * 0.48);
+  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
+  mask.addColorStop(0.65, 'rgba(255,255,255,0.85)');
+  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
+  g.fillStyle = mask;
+  g.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createChimneyThief(scene, propsRefs, physics, particles, callbacks = {}) {
   const root = new THREE.Group();
-  root.name = 'ChimneyThief3D';
-  root.scale.setScalar(1.15); // Enlarged ~1.15x for crisp visibility from pulled-back pillow fort
+  root.name = 'ChimneyThief2KSprite';
   root.visible = false;
   scene.add(root);
 
-  const shadowCoatMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#13171b'),
-    roughness: 0.9,
-    metalness: 0.05
+  let stalkTex = null;
+  let lungeTex = null;
+  let recoilTex = null;
+  let headlessTex = null;
+  let severedHeadTex = null;
+  let revealedDecalTex = null;
+
+  // Ground-anchored (pivot y = 0) 2K sprite plane (aspect 900x1200 -> 1.44m x 1.92m)
+  const SPRITE_H = 1.92;
+  const SPRITE_W = SPRITE_H * 0.75;
+
+  const spriteMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#c8d8e8'),
+    roughness: 0.85,
+    metalness: 0.04,
+    transparent: true,
+    alphaTest: 0.15,
+    side: THREE.DoubleSide
   });
-  const oliveTex = createMottledOliveTexture();
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#4a583b'), // Creepy muted olive readable in moonlight -> brightens in Act 3 doorway!
-    map: oliveTex,
-    roughness: 0.78
+
+  const billboardPivot = new THREE.Group();
+  const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(SPRITE_W, SPRITE_H), spriteMat);
+  spriteMesh.position.set(0, SPRITE_H * 0.5, 0);
+  spriteMesh.castShadow = true;
+  billboardPivot.add(spriteMesh);
+  root.add(billboardPivot);
+
+  // Subtle pale-blue moonlight rim light attached to Thief so silhouette/coat/sack/claws read crisply in Act 2
+  const rimLight = new THREE.PointLight(0x8ec5f6, 1.8, 3.0, 1.5);
+  rimLight.position.set(0, 1.35, 0.42);
+  billboardPivot.add(rimLight);
+
+  // Grounded contact shadow decal directly beneath bare feet (tracks X/Z & scales with hop height)
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: createContactShadowTexture(),
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false
   });
-  const sackMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#4c3e2c'),
-    roughness: 0.94
+  const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.95), shadowMat);
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.set(0, 0.012, 0);
+  root.add(shadowPlane);
+
+  // Fallen olive-green reveal floor decal (hidden until AFTER Santa's axe drops in Act 3!)
+  const revealedMat = new THREE.MeshStandardMaterial({
+    color: '#d4e0d2',
+    roughness: 0.88,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false
   });
-  const furMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#2c3238'),
-    roughness: 0.95
-  });
-
-  // Subtle pale-blue moonlight rim light attached to Thief so his silhouette, sack & olive skin are ALWAYS readable
-  const moonRimLight = new THREE.PointLight(0x8bc2f5, 1.45, 2.8, 1.6);
-  moonRimLight.position.set(0, 1.38, -0.32);
-  root.add(moonRimLight);
-
-  // Curved hunched spine
-  const spineGroup = new THREE.Group();
-  spineGroup.position.set(0, 0.56, 0);
-  root.add(spineGroup);
-
-  const lowerTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.34, 6, 10), shadowCoatMat);
-  lowerTorso.position.set(0, 0.12, 0.02);
-  lowerTorso.rotation.x = 0.44;
-  lowerTorso.castShadow = true;
-  spineGroup.add(lowerTorso);
-
-  const upperTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.20, 0.38, 6, 10), shadowCoatMat);
-  upperTorso.position.set(0, 0.39, 0.17);
-  upperTorso.rotation.x = 0.68;
-  upperTorso.castShadow = true;
-  spineGroup.add(upperTorso);
-
-  // Heavy bulging burlap coal sack slung across back
-  const coalSack = new THREE.Mesh(new THREE.DodecahedronGeometry(0.35, 1), sackMat);
-  coalSack.scale.set(0.96, 1.15, 0.90);
-  coalSack.position.set(-0.15, 0.48, -0.24);
-  coalSack.rotation.set(0.25, 0.15, 0.2);
-  coalSack.castShadow = true;
-  spineGroup.add(coalSack);
-
-  // SEPARATE headPivot + headGroup (physically severed into cannon-es rolling rigid body at 5.4s!)
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.65, 0.36);
-  spineGroup.add(headPivot);
-
-  function buildHeadAssembly() {
-    const hg = new THREE.Group();
-    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), skinMat);
-    cranium.scale.set(0.92, 1.08, 0.98);
-    hg.add(cranium);
-
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.13, 5), skinMat);
-      ear.position.set(s * 0.16, 0.04, -0.02);
-      ear.rotation.z = -s * 1.15;
-      hg.add(ear);
-    }
-
-    const hatCuff = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.042, 6, 12), furMat);
-    hatCuff.rotation.x = Math.PI / 2 + 0.18;
-    hatCuff.position.set(0, 0.11, 0.01);
-    const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.44, 8), shadowCoatMat);
-    hatCone.position.set(0.05, 0.29, -0.06);
-    hatCone.rotation.set(-0.42, 0, -0.45);
-    hg.add(hatCuff, hatCone);
-
-    const tailPivot = new THREE.Group();
-    tailPivot.position.set(0.16, 0.39, -0.14);
-    const tailCone = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.32, 6), shadowCoatMat);
-    tailCone.position.set(0.08, -0.15, -0.02);
-    tailCone.rotation.z = -2.45;
-    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.054, 7, 7), furMat);
-    pom.position.set(0.14, -0.29, -0.04);
-    tailPivot.add(tailCone, pom);
-    hg.add(tailPivot);
-
-    return { hg, tailPivot };
-  }
-
-  const headRig = buildHeadAssembly();
-  const headGroup = headRig.hg;
-  const hatTailPivot = headRig.tailPivot;
-  headPivot.add(headGroup);
-
-  // Elongated articulated clawed arms
-  const buildArm = (side) => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.25, 0.45, 0.19);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.36, 5, 8), shadowCoatMat);
-    upper.position.set(side * 0.05, -0.18, 0.09);
-    upper.rotation.set(0.45, 0, -side * 0.2);
-    const elbow = new THREE.Group();
-    elbow.position.set(side * 0.09, -0.36, 0.20);
-    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.35, 5, 8), skinMat);
-    fore.position.set(0, -0.16, 0.09);
-    fore.rotation.x = 0.35;
-    elbow.add(fore);
-    for (let c = -1; c <= 1; c++) {
-      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.14, 5), skinMat);
-      claw.position.set(c * 0.027, -0.35, 0.16);
-      claw.rotation.x = Math.PI + 0.35;
-      elbow.add(claw);
-    }
-    shoulder.add(upper, elbow);
-    return { shoulder, elbow };
-  };
-  const armL = buildArm(-1);
-  const armR = buildArm(1);
-  spineGroup.add(armL.shoulder, armR.shoulder);
-
-  // Bent scurry legs
-  const buildLeg = (side) => {
-    const hip = new THREE.Group();
-    hip.position.set(side * 0.16, 0.56, -0.02);
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.28, 5, 8), shadowCoatMat);
-    thigh.position.set(0, -0.12, 0.08);
-    thigh.rotation.x = -0.58;
-    const knee = new THREE.Group();
-    knee.position.set(0, -0.24, 0.16);
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.30, 5, 8), skinMat);
-    shin.position.set(0, -0.15, -0.04);
-    shin.rotation.x = 0.24;
-    knee.add(shin);
-    hip.add(thigh, knee);
-    return { hip, knee };
-  };
-  const legL = buildLeg(-1);
-  const legR = buildLeg(1);
-  root.add(legL.hip, legR.hip);
+  const revealedFloorPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 1.75), revealedMat);
+  revealedFloorPlane.rotation.x = -Math.PI / 2;
+  revealedFloorPlane.position.set(1.25, 0.016, -0.95);
+  revealedFloorPlane.visible = false;
+  scene.add(revealedFloorPlane);
 
   // Generous 1.5x invisible raycast hitbox
   const hitboxMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(1.55, 1.75, 1.45),
+    new THREE.BoxGeometry(1.65, 1.95, 1.35),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitboxMesh.position.set(0, 0.88, 0.08);
+  hitboxMesh.position.set(0, 0.95, 0);
   hitboxMesh.userData.isThiefHitbox = true;
   root.add(hitboxMesh);
 
-  loadThiefModel().then((glb) => {
-    if (glb) root.add(glb);
+  // Preload all 2K textures before ENTER unlocks
+  const preloadPromise = Promise.all([
+    loadImage('./assets/sprites/thief_stalk.png'),
+    loadImage('./assets/sprites/thief_lunge.png'),
+    loadImage('./assets/sprites/thief_recoil.png'),
+    loadImage('./assets/refs/chimney_thief_revealed.jpg')
+  ]).then(([sImg, lImg, rImg, revImg]) => {
+    if (sImg) {
+      stalkTex = new THREE.CanvasTexture(sImg);
+      stalkTex.colorSpace = THREE.SRGBColorSpace;
+      spriteMat.map = stalkTex;
+      spriteMat.needsUpdate = true;
+    }
+    if (lImg) {
+      lungeTex = new THREE.CanvasTexture(lImg);
+      lungeTex.colorSpace = THREE.SRGBColorSpace;
+      const split = buildDecapitationSplitTextures(lImg);
+      headlessTex = split.headlessTex;
+      severedHeadTex = split.severedHeadTex;
+    }
+    if (rImg) {
+      recoilTex = new THREE.CanvasTexture(rImg);
+      recoilTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    if (revImg) {
+      revealedDecalTex = buildRevealedFloorDecalTexture(revImg);
+      revealedMat.map = revealedDecalTex;
+      revealedMat.needsUpdate = true;
+    }
   });
+
+  // Optional external GLB drop-in hook
+  loadThiefModel().then((glb) => {
+    if (glb) {
+      spriteMesh.visible = false;
+      root.add(glb);
+    }
+  });
+
+  function setActiveSprite(tex) {
+    if (tex && spriteMat.map !== tex) {
+      spriteMat.map = tex;
+      spriteMat.needsUpdate = true;
+    }
+  }
 
   // =========================================================================
   // AI & ACT 3 DECAPITATION STATE
@@ -214,12 +254,13 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   const spawnPos = new THREE.Vector3();
   const targetPos = new THREE.Vector3();
   const recoilDir = new THREE.Vector3();
-  let moveSpeed = 1.6;
+  let moveSpeed = 1.65;
   let stridePhase = 0;
+  let facingSign = 1;
   let lastSpawnIdx = -1;
   let lastCreakMs = -9999;
   let collapseProgress = 0;
-  let headless = false;
+  let decapitated = false;
 
   const SPAWN_SPOTS = [
     new THREE.Vector3(-3.35, 0, -1.10),
@@ -230,15 +271,6 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
   function getStereoPan(worldX) {
     return Math.max(-0.95, Math.min(0.95, worldX / 3.8));
-  }
-
-  function setOliveReveal(amount) {
-    // Smoothly brightens olive skin & burlap sack under Act 3 doorway light
-    const c = new THREE.Color('#4a583b').lerp(new THREE.Color('#c2d6a4'), amount);
-    skinMat.color.copy(c);
-    shadowCoatMat.color.copy(new THREE.Color('#13171b').lerp(new THREE.Color('#2d3330'), amount));
-    sackMat.color.copy(new THREE.Color('#4c3e2c').lerp(new THREE.Color('#8c785c'), amount));
-    moonRimLight.intensity = amount > 0.5 ? 2.2 : 1.45;
   }
 
   function scheduleNextAttack(gameTime, extraGrace = 0) {
@@ -281,9 +313,8 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
     state = 'telegraph';
     timer = 1.35;
-    if (particles) particles.spawnSootBurst(spawnPos.clone().add(new THREE.Vector3(0, 0.4, 0)), 10);
+    if (particles) particles.spawnSootBurst(spawnPos.clone().add(new THREE.Vector3(0, 0.45, 0)), 10);
 
-    // Directional floor_creak with 4.5s cooldown so it never spams
     const nowMs = performance.now();
     if (nowMs - lastCreakMs >= 4500 && callbacks.onTelegraph) {
       lastCreakMs = nowMs;
@@ -295,7 +326,10 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     state = 'stalking';
     root.position.copy(spawnPos);
     root.visible = true;
-    spineGroup.rotation.set(0, 0, 0);
+    spriteMesh.rotation.set(0, 0, 0);
+    spriteMesh.position.set(0, SPRITE_H * 0.5, 0);
+    spriteMesh.scale.set(1, 1, 1);
+    setActiveSprite(attackType === 'globe' ? lungeTex : stalkTex);
   }
 
   function onShotHit(shotDir, hitPoint) {
@@ -304,94 +338,113 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     timer = 0.42;
     recoilDir.set(shotDir.x, 0, shotDir.z).normalize();
     propsRefs.setGlobeThreatPulse(0);
+    setActiveSprite(recoilTex);
 
-    const sackWorld = new THREE.Vector3();
-    coalSack.getWorldPosition(sackWorld);
-    physics.spawnSpilledCoal(sackWorld, 3 + Math.floor(Math.random() * 3));
+    // Spill 3-5 physical cannon-es coal lumps onto the dark oak floorboards!
+    const sackOrigin = root.position.clone().add(new THREE.Vector3(0, 1.05, 0));
+    physics.spawnSpilledCoal(sackOrigin, 3 + Math.floor(Math.random() * 3));
     if (particles) particles.spawnFrostBurst(hitPoint, true);
 
     if (callbacks.onHit) callbacks.onHit(getStereoPan(root.position.x), hitPoint);
     return true;
   }
 
-  // Act 3 Beat 2 (2.2s - 4.2s): Thief scurries into bright doorway light on center rug trying to grab Snow Globe!
+  // Act 3 Beat 2 (2.2s - 4.2s): Thief stumbles into bright doorway light on center rug!
   function startAct3Showcase() {
     state = 'act3_rush';
-    headless = false;
+    decapitated = false;
     collapseProgress = 0;
-    headGroup.visible = true;
     root.visible = true;
-    root.position.set(-0.55, 0, -1.60);
-    spineGroup.position.set(0, 0.56, 0);
-    spineGroup.rotation.set(0, 0, 0);
-    legL.hip.rotation.set(0, 0, 0);
-    legR.hip.rotation.set(0, 0, 0);
-    setOliveReveal(1.0);
+    root.position.set(-0.45, 0, -1.55);
+    spriteMesh.rotation.set(0, 0, 0);
+    spriteMesh.position.set(0, SPRITE_H * 0.5, 0);
+    spriteMesh.scale.set(1, 1, 1);
+    spriteMat.color.set('#e2ecd8'); // bright doorway light highlights olive-green mottled tones
+    rimLight.intensity = 2.6;
+    setActiveSprite(lungeTex);
+    revealedFloorPlane.visible = false;
+    revealedMat.opacity = 0;
   }
 
-  // Act 3 Beat 3 (at ~5.42s): Physically sever head into live cannon-es rolling rigid body!
+  // Act 3 Beat 3 (5.42s): Split thief_lunge.png at neck -> headless lower body collapses,
+  // upper cropped head+hat spawns in a LIVE cannon-es rolling rigid body across the floorboards!
   function triggerDecapitation() {
-    if (headless) return;
-    headless = true;
+    if (decapitated) return;
+    decapitated = true;
     state = 'collapsed';
     collapseProgress = 0;
 
-    const headWorld = new THREE.Vector3();
-    headGroup.getWorldPosition(headWorld);
-    headGroup.visible = false;
+    // 1. Swap main body plane to headless lower-body cutout
+    setActiveSprite(headlessTex || lungeTex);
 
-    const detached = buildHeadAssembly().hg;
-    detached.scale.setScalar(1.15);
-    detached.quaternion.copy(root.quaternion);
-    // Launch spinning, bouncing, and rolling dramatically across the floorboards toward the standing player!
-    const launchVel = new THREE.Vector3(-2.35, 2.55, 3.35);
-    physics.spawnSeveredHead(detached, headWorld, launchVel);
+    // 2. Spawn cropped upper head+hat inside crossed planes attached to a live cannon-es rolling rigid body!
+    const headGroup = new THREE.Group();
+    const headMat = new THREE.MeshStandardMaterial({
+      map: severedHeadTex,
+      color: '#d8e4cc',
+      roughness: 0.78,
+      transparent: true,
+      alphaTest: 0.12,
+      side: THREE.DoubleSide
+    });
+    const p1 = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), headMat);
+    const p2 = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), headMat);
+    p2.rotation.y = Math.PI / 2;
+    const p3 = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.52), headMat);
+    p3.rotation.x = Math.PI / 2;
+    headGroup.add(p1, p2, p3);
 
-    const sackWorld = new THREE.Vector3();
-    coalSack.getWorldPosition(sackWorld);
-    physics.spawnSpilledCoal(sackWorld, 8);
+    const neckWorld = root.position.clone().add(new THREE.Vector3(0, 1.38, 0));
+    const launchVel = new THREE.Vector3(-2.35, 2.55, 3.45);
+    physics.spawnSeveredHead(headGroup, neckWorld, launchVel);
+
+    // 3. Burst coal lumps + dark soot dust, and prepare fallen olive-green rug decal to crossfade in
+    physics.spawnSpilledCoal(root.position.clone().add(new THREE.Vector3(0, 0.9, 0)), 8);
+    if (particles) particles.spawnSootBurst(neckWorld, 24);
+    revealedFloorPlane.position.set(root.position.x, 0.016, root.position.z + 0.1);
+    revealedFloorPlane.visible = true;
+    revealedMat.opacity = 0;
   }
 
   function getShowcaseFocusPos() {
-    return root.position.clone().add(new THREE.Vector3(0, 1.02, 0));
+    return root.position.clone().add(new THREE.Vector3(0, 1.05, 0));
   }
 
-  function update(dt, gameTime, isPlayingAct2) {
-    hatTailPivot.rotation.z = Math.sin(gameTime * 7.5) * 0.16;
+  function update(dt, gameTime, isPlayingAct2, cameraPos) {
+    // Keep billboard cleanly Y-axis facing camera (zero primitive geometry!)
+    if (root.visible && cameraPos) {
+      billboardPivot.lookAt(cameraPos.x, root.position.y, cameraPos.z);
+    }
 
     if (state === 'act3_rush') {
-      // Scurry into the bright doorway light near center-right rug (x = 1.25, z = -1.05), reaching greedily
-      const dest = new THREE.Vector3(1.25, 0, -1.05);
+      const dest = new THREE.Vector3(1.20, 0, -1.05);
       const to = new THREE.Vector3().subVectors(dest, root.position);
       to.y = 0;
       if (to.length() > 0.12) {
         to.normalize();
-        root.position.addScaledVector(to, 1.35 * dt);
-        root.lookAt(dest.x, 0, dest.z);
+        root.position.addScaledVector(to, 1.25 * dt);
         stridePhase += dt * 11;
-        root.position.y = Math.abs(Math.sin(stridePhase)) * 0.09;
-        legL.hip.rotation.x = Math.sin(stridePhase) * 0.6;
-        legR.hip.rotation.x = -Math.sin(stridePhase) * 0.6;
-        armL.shoulder.rotation.x = -Math.sin(stridePhase) * 0.5;
-        armR.shoulder.rotation.x = Math.sin(stridePhase) * 0.5;
+        const hop = Math.abs(Math.sin(stridePhase)) * 0.11;
+        spriteMesh.position.y = SPRITE_H * 0.5 + hop;
+        spriteMesh.rotation.z = Math.sin(stridePhase * 0.5) * 0.08;
+        shadowPlane.scale.setScalar(1 - hop * 1.4);
       } else {
-        // Reaching anxiously toward the Snow Globe / recoiling as Santa strides up!
-        root.lookAt(2.8, 0, -1.05);
-        root.position.y = 0;
-        armL.shoulder.rotation.x = -1.25 + Math.sin(gameTime * 16) * 0.14;
-        armR.shoulder.rotation.x = -1.25 - Math.sin(gameTime * 16) * 0.14;
+        const shiver = Math.sin(gameTime * 22) * 0.04;
+        spriteMesh.position.y = SPRITE_H * 0.5;
+        spriteMesh.rotation.z = shiver;
       }
       return;
     }
 
     if (state === 'collapsed') {
-      collapseProgress = Math.min(1, collapseProgress + dt * 3.6);
+      collapseProgress = Math.min(1, collapseProgress + dt * 2.8);
       const ease = 1 - Math.pow(1 - collapseProgress, 3);
-      root.position.y = 0.08 * (1 - ease);
-      spineGroup.rotation.z = ease * 1.48;
-      spineGroup.position.y = 0.56 - ease * 0.38;
-      legL.hip.rotation.z = ease * 1.3;
-      legR.hip.rotation.z = ease * 1.1;
+      // Tip headless lower body flat onto the rug while softly crossfading in the grounded olive-green reveal decal!
+      spriteMesh.rotation.x = -ease * (Math.PI * 0.48);
+      spriteMesh.position.y = SPRITE_H * 0.5 * (1 - ease * 0.92);
+      spriteMat.opacity = Math.max(0.0, 1 - Math.max(0, (collapseProgress - 0.35) / 0.65));
+      revealedMat.opacity = Math.min(0.95, collapseProgress * 1.35);
+      shadowMat.opacity = 0.85 * (1 - ease * 0.6);
       return;
     }
 
@@ -430,14 +483,19 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       if (dist > 0.18) {
         to.normalize();
         root.position.addScaledVector(to, moveSpeed * dt);
-        root.lookAt(dest.x, 0, dest.z);
+        facingSign = to.x >= 0 ? 1 : -1;
         stridePhase += dt * (moveSpeed * 6.5);
-        root.position.y = Math.abs(Math.sin(stridePhase)) * 0.10;
-        spineGroup.rotation.z = Math.sin(stridePhase * 0.5) * 0.08;
-        legL.hip.rotation.x = Math.sin(stridePhase) * 0.65;
-        legR.hip.rotation.x = -Math.sin(stridePhase) * 0.65;
-        armL.shoulder.rotation.x = -Math.sin(stridePhase) * 0.55;
-        armR.shoulder.rotation.x = Math.sin(stridePhase) * 0.55;
+
+        const hop = Math.abs(Math.sin(stridePhase)) * 0.12;
+        const squash = 1.0 + (0.5 - Math.abs(Math.sin(stridePhase))) * 0.08;
+        spriteMesh.position.y = SPRITE_H * 0.5 + hop;
+        spriteMesh.scale.set(
+          (attackType === 'globe' ? 1 : facingSign) * squash,
+          1.0 / squash,
+          1
+        );
+        spriteMesh.rotation.z = -facingSign * (0.06 + hop * 0.45);
+        shadowPlane.scale.setScalar(1 - hop * 1.6);
       } else if (waypoint) {
         waypoint = null;
         moveSpeed = 2.15;
@@ -451,6 +509,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
         } else {
           state = 'grabbing_globe';
           timer = 2.4;
+          setActiveSprite(lungeTex);
           propsRefs.setGlobeThreatPulse(1.0);
         }
       }
@@ -459,10 +518,9 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
     if (state === 'grabbing_globe') {
       timer -= dt;
-      root.lookAt(0, 0, -1.62);
-      armL.shoulder.rotation.x = -1.6 + Math.sin(gameTime * 22) * 0.08;
-      armR.shoulder.rotation.x = -1.6 - Math.sin(gameTime * 22) * 0.08;
-      spineGroup.rotation.z = Math.sin(gameTime * 28) * 0.05;
+      const u = 1 - Math.max(0, timer) / 2.4;
+      spriteMesh.scale.set(1 + u * 0.08, 1 + Math.sin(gameTime * 14) * 0.03 + u * 0.08, 1);
+      spriteMesh.rotation.z = Math.sin(gameTime * 28) * 0.045;
       if (timer <= 0) {
         state = 'dormant';
         root.visible = false;
@@ -476,11 +534,13 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       timer -= dt;
       const u = 1 - Math.max(0, timer) / 0.42;
       root.position.addScaledVector(recoilDir, 4.6 * (1 - u * 0.5) * dt);
-      spineGroup.rotation.x = -0.65 * Math.sin(u * Math.PI);
-      spineGroup.rotation.z = 0.55 * u;
+      spriteMesh.position.y = SPRITE_H * 0.5 + Math.sin(u * Math.PI) * 0.22;
+      spriteMesh.rotation.z = (recoilDir.x >= 0 ? -1 : 1) * u * 0.48;
+      spriteMat.opacity = Math.max(0.15, 1 - u * 0.85);
       if (timer <= 0) {
         root.visible = false;
-        spineGroup.rotation.set(0, 0, 0);
+        spriteMat.opacity = 1;
+        spriteMesh.rotation.set(0, 0, 0);
         scheduleNextAttack(gameTime, 0.8);
       }
     }
@@ -492,19 +552,24 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     waypoint = null;
     lastSpawnIdx = -1;
     lastCreakMs = -9999;
-    headless = false;
+    decapitated = false;
     collapseProgress = 0;
-    headGroup.visible = true;
-    spineGroup.position.set(0, 0.56, 0);
-    spineGroup.rotation.set(0, 0, 0);
-    legL.hip.rotation.set(0, 0, 0);
-    legR.hip.rotation.set(0, 0, 0);
     root.visible = false;
-    setOliveReveal(0);
+    spriteMat.opacity = 1;
+    spriteMat.color.set('#c8d8e8');
+    rimLight.intensity = 1.8;
+    spriteMesh.rotation.set(0, 0, 0);
+    spriteMesh.position.set(0, SPRITE_H * 0.5, 0);
+    spriteMesh.scale.set(1, 1, 1);
+    shadowMat.opacity = 0.85;
+    revealedFloorPlane.visible = false;
+    revealedMat.opacity = 0;
+    setActiveSprite(stalkTex);
     propsRefs.setGlobeThreatPulse(0);
   }
 
   return {
+    preloadPromise,
     root,
     hitboxMesh,
     onShotHit,

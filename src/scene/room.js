@@ -474,7 +474,7 @@ export function createRoom(scene) {
   canopy.position.set(0, 0, 3.80);
   fortGroup.add(canopy);
 
-  // Pinned tiny warm fairy-light bulbs along the inner front blanket seams (flicker out at 0:04.0!)
+  // Pinned tiny warm fairy-light bulbs pushed 0.06m down off the blanket canopy seam (zero clipped ceiling crescents!)
   const fortBulbMat = new THREE.MeshStandardMaterial({
     color: '#ffe6ad',
     emissive: new THREE.Color('#ffaa44'),
@@ -482,18 +482,35 @@ export function createRoom(scene) {
     roughness: 0.3
   });
   const fortBulbCount = 11;
-  const fortBulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 6, 6), fortBulbMat, fortBulbCount);
+  const fortBulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.016, 6, 6), fortBulbMat, fortBulbCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < fortBulbCount; i++) {
-    const u = (i / (fortBulbCount - 1)) * 2 - 1; // -1..+1
-    const bx = u * 1.24;
-    const by = 1.13 - 0.34 * (u * u) - 0.05 * Math.cos(u * Math.PI);
-    dummy.position.set(bx, by, 3.08);
+    const u = (i / (fortBulbCount - 1)) * 2 - 1;
+    const bx = u * 1.22;
+    const by = 1.07 - 0.34 * (u * u) - 0.05 * Math.cos(u * Math.PI); // 0.06m cleanly below canopy seam
+    dummy.position.set(bx, by, 3.09);
     dummy.updateMatrix();
     fortBulbs.setMatrixAt(i, dummy.matrix);
   }
   fortBulbs.instanceMatrix.needsUpdate = true;
   fortGroup.add(fortBulbs);
+
+  // Helper to smoothly clear the pillow fort canopy & front-right cushions out of frame during stand-up!
+  function setFortStandClearance(u) {
+    const t = Math.max(0, Math.min(1, u));
+    // Lower front parapet & gently drop canopy behind/away so no giant pillow clips bottom-right view
+    frontArmL.position.y = 0.19 - t * 0.45;
+    frontArmR.position.y = 0.19 - t * 0.45;
+    frontDip.position.y = 0.14 - t * 0.40;
+    canopy.position.z = 3.80 + t * 1.4;
+    canopy.position.y = t * 0.55;
+    canopy.visible = t < 0.85;
+  }
+
+  function setFortBulbsLit(lit, intensity = 2.2) {
+    fortBulbs.visible = lit;
+    fortBulbMat.emissiveIntensity = lit ? intensity : 0;
+  }
 
   roomGroup.add(fortGroup);
 
@@ -526,6 +543,8 @@ export function createRoom(scene) {
     roomGroup,
     fortGroup,
     fortBulbMat,
+    setFortBulbsLit,
+    setFortStandClearance,
     lampShadeMat,
     frostMat,
     snowGroundMat,

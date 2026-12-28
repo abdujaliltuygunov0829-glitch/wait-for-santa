@@ -144,8 +144,8 @@ const santa = createSantaClimax(scene, {
 
 const overlay = createOverlay(startGame, replayGame);
 
-// Preload ALL 15 SFX clips + BOTH santa_grin.jpeg & santa_zombie.jpg before ENTER becomes clickable!
-Promise.all([audio.prefetchAll(), santa.preloadPromise]).then(() => {
+// Preload ALL 15 SFX clips + ALL 2K Thief sprites + Santa heroic/grin/zombie portraits before ENTER unlocks!
+Promise.all([audio.prefetchAll(), thief.preloadPromise, santa.preloadPromise]).then(() => {
   assetsReady = true;
   overlay.setEnterReady();
 });
@@ -284,6 +284,7 @@ function beginRun(startAtSec = 0, tryPointerLock = true) {
   activeSnowballs.length = 0;
 
   physics.clearTransientBodies();
+  roomRefs.setFortStandClearance(0);
   propsRefs.reset();
   lighting.reset();
   particles.reset();
@@ -493,13 +494,15 @@ function animate(nowMs) {
     overlay.setReticleOnTarget(aimingAtThief);
   } else if (gameState === 'climax') {
     gun.update(dt, elapsedSec, sway);
-    santa.update(dt, playerCam, gun, thief, audio.getLaughEnergy);
+    santa.update(dt, playerCam, gun, thief, audio.getLaughEnergy, (u) => {
+      roomRefs.setFortStandClearance(u);
+    });
   }
 
   propsRefs.update(dt, elapsedSec);
   lighting.update(gameTime, dt, phaseInfo);
   particles.update(dt, playerCam.camera.quaternion, phaseInfo);
-  thief.update(dt, gameTime, isAct2);
+  thief.update(dt, gameTime, isAct2, playerCam.camera.position);
 
   if (gameState === 'playing' || gameState === 'climax') {
     audio.update(dt, gameTime, phaseInfo);

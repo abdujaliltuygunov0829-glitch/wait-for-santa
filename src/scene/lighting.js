@@ -145,7 +145,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       fortFairyLight.intensity = 2.3 + Math.sin(gameTime * 5.2) * 0.12;
       warmHearth.intensity = 1.8;
       roomRefs.lampShadeMat.emissiveIntensity = 1.45;
-      roomRefs.fortBulbMat.emissiveIntensity = 2.2;
+      roomRefs.setFortBulbsLit(true, 2.2);
 
       treeRgbLights.forEach((l, i) => (l.intensity = 1.75 * (0.58 + 0.42 * Math.sin(gameTime * 3.5 + i * 2.1))));
       propsRefs.setTreeLightsActive(true, gameTime, 1.0);
@@ -173,7 +173,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       fortFairyLight.intensity = flick * 2.0;
       warmHearth.intensity = flick * 1.2;
       roomRefs.lampShadeMat.emissiveIntensity = flick * 1.1;
-      roomRefs.fortBulbMat.emissiveIntensity = flick * 1.8;
+      roomRefs.setFortBulbsLit(flick > 0, 1.8);
       treeRgbLights.forEach((l) => (l.intensity = flick * 1.3));
       propsRefs.setTreeLightsActive(flick > 0, gameTime, 1.0);
       hemi.intensity = flick ? 0.42 : 0.08;
@@ -185,7 +185,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       fortFairyLight.intensity = 0;
       warmHearth.intensity = 0;
       roomRefs.lampShadeMat.emissiveIntensity = 0;
-      roomRefs.fortBulbMat.emissiveIntensity = 0;
+      roomRefs.setFortBulbsLit(false, 0);
       treeRgbLights.forEach((l) => (l.intensity = 0));
       propsRefs.setTreeLightsActive(false, gameTime, 0);
       propsRefs.cabinWindowMat.emissiveIntensity = 0.2;
@@ -233,7 +233,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       warmHearth.intensity = 4.2 * warmFlick;
       fortFairyLight.intensity = 0.8 * warmFlick;
       roomRefs.lampShadeMat.emissiveIntensity = 1.0 * warmFlick;
-      roomRefs.fortBulbMat.emissiveIntensity = 0.9 * warmFlick;
+      roomRefs.setFortBulbsLit(false, 0);
 
       treeRgbLights.forEach((l, i) => (l.intensity = 2.4 * warmFlick * (0.65 + 0.35 * Math.sin(gameTime * 5 + i))));
       propsRefs.setTreeLightsActive(true, gameTime, 1.3 * warmFlick);
