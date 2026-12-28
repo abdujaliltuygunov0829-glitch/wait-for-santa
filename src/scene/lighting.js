@@ -59,12 +59,12 @@ export function createLighting(scene, roomRefs, propsRefs) {
   scene.add(heroShadowSpot.target);
 
   // Non-shadow warm Act 1 & Act 3 heroic flicker-back lights
-  const warmLamp = new THREE.PointLight(0xffaa55, 6.2, 11.5, 1.5);
-  warmLamp.position.set(-3.55, 1.15, 1.45);
+  const warmLamp = new THREE.PointLight(0xffaa55, 6.2, 12.5, 1.45);
+  warmLamp.position.set(-3.55, 1.15, 2.0);
   scene.add(warmLamp);
 
-  const fortFairyLight = new THREE.PointLight(0xffb45c, 2.2, 3.6, 1.8);
-  fortFairyLight.position.set(0, 0.95, 1.82);
+  const fortFairyLight = new THREE.PointLight(0xffb45c, 2.4, 4.2, 1.7);
+  fortFairyLight.position.set(0, 0.96, 3.28);
   scene.add(fortFairyLight);
 
   const warmHearth = new THREE.PointLight(0xff8e42, 1.8, 8.5, 1.6);
@@ -132,7 +132,8 @@ export function createLighting(scene, roomRefs, propsRefs) {
       isAct3Heroic,
       isAct3Silence,
       isAct4,
-      zombieFacePos
+      zombieFacePos,
+      underLightStrength = 1.0
     } = phaseInfo;
 
     if (isAct1) {
@@ -275,22 +276,22 @@ export function createLighting(scene, roomRefs, propsRefs) {
       return;
     }
 
-    // ACT 4 ZOMBIE SANTA REVEAL & LUNGE: Harsh cold icy-blue under-light (#a8d4ff) pops ON beneath his face!
+    // ACT 4 GRIN & ZOMBIE LUNGE: Cold pale-blue upward under-light (#a8d4ff) fades ON onto Santa's face!
     if (isAct4) {
       warmLamp.intensity = 0;
       warmHearth.intensity = 0;
       treeRgbLights.forEach((l) => (l.intensity = 0));
       propsRefs.setTreeLightsActive(false, gameTime, 0);
 
-      hemi.intensity = 0.28;
-      heroShadowSpot.intensity = 28;
-      doorwayFlood.intensity = 9;
+      hemi.intensity = 0.26;
+      heroShadowSpot.intensity = 26;
+      doorwayFlood.intensity = 8;
       doorShaft.mat.opacity = 0.14;
 
       if (zombieFacePos) {
-        zombieUnderLight.position.set(zombieFacePos.x, zombieFacePos.y - 0.32, zombieFacePos.z + 0.48);
+        zombieUnderLight.position.set(zombieFacePos.x, zombieFacePos.y - 0.34, zombieFacePos.z + 0.46);
       }
-      zombieUnderLight.intensity = 11.5;
+      zombieUnderLight.intensity = 10.5 * underLightStrength;
     }
   }
 

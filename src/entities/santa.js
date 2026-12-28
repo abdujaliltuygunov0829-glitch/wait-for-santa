@@ -1,8 +1,7 @@
-// Real-Time 3D Santa Entity & Full Act 3 -> Act 4 Climax Choreography (NO Slideshow, NO Video!)
-// - Clean /models/santa.glb loader hook with broad-shouldered articulated winter coat fallback rig
-// - Separate rotatable headPivot with terrifying face texture cropped directly from santa_zombie.jpg
-// - Exact timeline: Door Smash -> Auto Stand Up from Pillow Castle -> Axe Head Chop (live rolling physics head!)
-//   -> 2.0s Dead-Silent Relief Beat -> 180° Neck Snap -> Cold Under-Light Zombie Reveal & Sprint Lunge -> Black
+// Real-Time 3D Santa Entity & Deliberate ~15-Second Cinematic Ending (v2-3d Pass 2)
+// - Preloads BOTH santa_grin.jpeg & santa_zombie.jpg before ENTER unlocks
+// - Thick winter boots grounded strictly at y = 0, recessed shadowed hood cavity holding contoured face plane
+// - Full 7-beat ~14.8s timeline with live AnalyserNode RMS shudder synced to trimmed evil-laugh.mp3!
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -19,48 +18,38 @@ export async function loadSantaModel() {
   }
 }
 
-// Crops the horrifying Zombie Santa face directly from /public/assets/refs/santa_zombie.jpg
-// with soft radial alpha edge blending so it sits seamlessly inside his hood & matted beard!
-function buildCroppedZombieFaceMaterial() {
-  const mat = new THREE.MeshStandardMaterial({
-    color: '#d4ded8',
-    roughness: 0.72,
-    metalness: 0.04,
-    transparent: true,
-    alphaTest: 0.05
+// Crops a contoured oval face texture from a reference plate with soft edge feathering into hood/beard
+function loadCroppedFaceTexture(src, cropRect) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 512;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+
+      const sx = img.naturalWidth * cropRect.x;
+      const sy = img.naturalHeight * cropRect.y;
+      const sw = img.naturalWidth * cropRect.w;
+      const sh = img.naturalHeight * cropRect.h;
+      g.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
+
+      g.globalCompositeOperation = 'destination-in';
+      const mask = g.createRadialGradient(size * 0.5, size * 0.48, size * 0.25, size * 0.5, size * 0.5, size * 0.49);
+      mask.addColorStop(0.0, 'rgba(255,255,255,1)');
+      mask.addColorStop(0.72, 'rgba(255,255,255,0.94)');
+      mask.addColorStop(1.0, 'rgba(255,255,255,0)');
+      g.fillStyle = mask;
+      g.fillRect(0, 0, size, size);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      resolve(tex);
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
   });
-
-  const img = new Image();
-  img.onload = () => {
-    const size = 512;
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const g = c.getContext('2d');
-
-    // Crop around Zombie Santa's eyes/nose/snarling mouth/beard in santa_zombie.jpg
-    const sx = img.naturalWidth * 0.30;
-    const sy = img.naturalHeight * 0.16;
-    const sw = img.naturalWidth * 0.27;
-    const sh = img.naturalHeight * 0.44;
-    g.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
-
-    // Soft oval feather mask so edges blend seamlessly into fur hood & dark shadow
-    g.globalCompositeOperation = 'destination-in';
-    const mask = g.createRadialGradient(size * 0.5, size * 0.48, size * 0.24, size * 0.5, size * 0.5, size * 0.49);
-    mask.addColorStop(0.0, 'rgba(255,255,255,1)');
-    mask.addColorStop(0.72, 'rgba(255,255,255,0.92)');
-    mask.addColorStop(1.0, 'rgba(255,255,255,0)');
-    g.fillStyle = mask;
-    g.fillRect(0, 0, size, size);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    mat.map = tex;
-    mat.needsUpdate = true;
-  };
-  img.src = './assets/refs/santa_zombie.jpg';
-  return mat;
 }
 
 export function createSantaClimax(scene, callbacks = {}) {
@@ -69,25 +58,50 @@ export function createSantaClimax(scene, callbacks = {}) {
   root.visible = false;
   scene.add(root);
 
-  const coatMat = new THREE.MeshStandardMaterial({ color: '#331515', roughness: 0.9 });
-  const furMat = new THREE.MeshStandardMaterial({ color: '#8d969c', roughness: 0.96 });
-  const bootMat = new THREE.MeshStandardMaterial({ color: '#181b1e', roughness: 0.82 });
+  const coatMat = new THREE.MeshStandardMaterial({ color: '#3a1414', roughness: 0.9 });
+  const furMat = new THREE.MeshStandardMaterial({ color: '#949ea4', roughness: 0.96 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: '#16191c', roughness: 0.82 });
   const beltMat = new THREE.MeshStandardMaterial({ color: '#161413', roughness: 0.72 });
-  const buckleMat = new THREE.MeshStandardMaterial({ color: '#8a6f3a', roughness: 0.42, metalness: 0.78 });
-  const darkHoodMat = new THREE.MeshStandardMaterial({ color: '#08090b', roughness: 0.96 });
-  const zombieFaceMat = buildCroppedZombieFaceMaterial();
+  const buckleMat = new THREE.MeshStandardMaterial({ color: '#94783e', roughness: 0.40, metalness: 0.8 });
+  const hoodCavityMat = new THREE.MeshStandardMaterial({ color: '#060709', roughness: 0.98 });
 
-  // Articulated legs
+  // Face material dynamically swaps between santa_grin.jpeg (Beat 5) and santa_zombie.jpg (Beat 6)
+  const faceMat = new THREE.MeshStandardMaterial({
+    color: '#dce4df',
+    roughness: 0.70,
+    metalness: 0.04,
+    transparent: true,
+    alphaTest: 0.04
+  });
+
+  let grinTex = null;
+  let zombieTex = null;
+
+  // Preload BOTH santa_grin.jpeg AND santa_zombie.jpg before ENTER becomes clickable!
+  const preloadPromise = Promise.all([
+    loadCroppedFaceTexture('./assets/refs/santa_grin.jpeg', { x: 0.19, y: 0.22, w: 0.62, h: 0.66 }).then((t) => {
+      grinTex = t;
+      if (t) {
+        faceMat.map = t;
+        faceMat.needsUpdate = true;
+      }
+    }),
+    loadCroppedFaceTexture('./assets/refs/santa_zombie.jpg', { x: 0.30, y: 0.16, w: 0.27, h: 0.44 }).then((t) => {
+      zombieTex = t;
+    })
+  ]);
+
+  // Thick winter boots strictly grounded at y = 0 (hip at y=0.92, boot center at -0.78 with height 0.28 -> bottom === 0.00!)
   const buildLeg = (side) => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.22, 0.92, 0);
-    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.58, 6, 10), coatMat);
+    hip.position.set(side * 0.23, 0.92, 0);
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.56, 6, 10), coatMat);
     leg.position.y = -0.34;
     leg.castShadow = true;
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.34), bootMat);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.36), bootMat);
     boot.position.set(0, -0.78, 0.05);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.11, 10), furMat);
-    cuff.position.y = -0.60;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.11, 10), furMat);
+    cuff.position.y = -0.59;
     hip.add(leg, boot, cuff);
     return hip;
   };
@@ -95,31 +109,35 @@ export function createSantaClimax(scene, callbacks = {}) {
   const legR = buildLeg(1);
   root.add(legL, legR);
 
-  // Imposing broad-shouldered torso (heaves visibly during 2.0s relief beat!)
+  // Broad-shouldered winter coat torso
   const torsoGroup = new THREE.Group();
   torsoGroup.position.set(0, 1.36, 0);
   root.add(torsoGroup);
 
-  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.44, 0.96, 12), coatMat);
+  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.96, 12), coatMat);
   chest.castShadow = true;
-  const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.46, 0.11, 12), furMat);
+  const shoulderPad = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.26, 0.46), coatMat);
+  shoulderPad.position.set(0, 0.34, 0);
+  const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.48, 0.11, 12), furMat);
   hem.position.y = -0.45;
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.09, 8, 14), furMat);
+  const placket = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 0.06), furMat);
+  placket.position.set(0, -0.02, 0.43);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.095, 8, 14), furMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.set(0, 0.44, 0.02);
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.425, 0.435, 0.12, 12), beltMat);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.445, 0.455, 0.12, 12), beltMat);
   belt.position.y = -0.18;
   const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.05), buckleMat);
-  buckle.position.set(0, -0.18, 0.42);
-  torsoGroup.add(chest, hem, collar, belt, buckle);
+  buckle.position.set(0, -0.18, 0.44);
+  torsoGroup.add(chest, shoulderPad, hem, placket, collar, belt, buckle);
 
   // Left arm
   const armL = new THREE.Group();
-  armL.position.set(-0.48, 0.34, 0);
-  const aLMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.56, 6, 10), coatMat);
+  armL.position.set(-0.52, 0.34, 0);
+  const aLMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.56, 6, 10), coatMat);
   aLMesh.position.set(-0.04, -0.32, 0.04);
   aLMesh.rotation.z = -0.14;
-  const cuffL = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.09, 10), furMat);
+  const cuffL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.095, 10), furMat);
   cuffL.position.set(-0.08, -0.58, 0.05);
   const gloveL = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 8), bootMat);
   gloveL.position.set(-0.09, -0.68, 0.06);
@@ -128,11 +146,11 @@ export function createSantaClimax(scene, callbacks = {}) {
 
   // Right arm holding heavy steel chopping axe
   const armR = new THREE.Group();
-  armR.position.set(0.48, 0.34, 0);
-  const aRMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.56, 6, 10), coatMat);
+  armR.position.set(0.52, 0.34, 0);
+  const aRMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.56, 6, 10), coatMat);
   aRMesh.position.set(0.04, -0.32, 0.04);
   aRMesh.rotation.z = 0.14;
-  const cuffR = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.09, 10), furMat);
+  const cuffR = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.095, 10), furMat);
   cuffR.position.set(0.08, -0.58, 0.05);
   const gloveR = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 8), bootMat);
   gloveR.position.set(0.09, -0.68, 0.06);
@@ -141,86 +159,90 @@ export function createSantaClimax(scene, callbacks = {}) {
   const axeGroup = new THREE.Group();
   axeGroup.position.set(0.10, -0.68, 0.10);
   const handle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.032, 1.02, 8),
+    new THREE.CylinderGeometry(0.025, 0.032, 1.04, 8),
     new THREE.MeshStandardMaterial({ color: '#4d331d', roughness: 0.85 })
   );
   handle.rotation.x = Math.PI / 2 - 0.3;
   handle.position.set(0, -0.05, 0.28);
   const blade = new THREE.Mesh(
-    new THREE.BoxGeometry(0.036, 0.26, 0.24),
-    new THREE.MeshStandardMaterial({ color: '#8a98a2', roughness: 0.34, metalness: 0.85 })
+    new THREE.BoxGeometry(0.036, 0.27, 0.25),
+    new THREE.MeshStandardMaterial({ color: '#8d9ba5', roughness: 0.32, metalness: 0.86 })
   );
-  blade.position.set(0, -0.18, 0.68);
+  blade.position.set(0, -0.18, 0.69);
   blade.rotation.x = -0.3;
   axeGroup.add(handle, blade);
   armR.add(axeGroup);
   torsoGroup.add(armR);
 
-  // SEPARATE rotatable headPivot: starts turned 180° (shadowed silhouette), snaps 180° at bone_crack!
+  // Recessed, shadowed hood cavity on rotatable headPivot holding dedicated 3D contoured face plane
   const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.62, 0.02);
+  headPivot.position.set(0, 0.64, 0.02);
   torsoGroup.add(headPivot);
 
-  const headBack = new THREE.Mesh(new THREE.SphereGeometry(0.215, 16, 14), darkHoodMat);
-  headBack.scale.set(0.95, 1.12, 0.98);
-  headPivot.add(headBack);
+  const hoodShell = new THREE.Mesh(new THREE.SphereGeometry(0.245, 16, 14), hoodCavityMat);
+  hoodShell.scale.set(0.98, 1.12, 1.05);
+  headPivot.add(hoodShell);
 
-  // Contoured curved front face plane mapped cleanly with cropped santa_zombie.jpg!
-  const facePlane = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.56, 8, 8), zombieFaceMat);
-  // Gently curve the plane around the skull so it looks dimensional from all angles
-  const posAttr = facePlane.geometry.attributes.position;
-  for (let i = 0; i < posAttr.count; i++) {
-    const px = posAttr.getX(i);
-    const py = posAttr.getY(i);
-    const zCurve = -0.22 * (px * px + py * py * 0.4);
-    posAttr.setZ(i, zCurve);
+  // Recessed fur hood rim framing the face cavity
+  const hoodRim = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.052, 8, 16), furMat);
+  hoodRim.position.set(0, -0.02, 0.16);
+  headPivot.add(hoodRim);
+
+  // Dedicated contoured 3D face plane tucked cleanly inside the shadowed hood cavity
+  const facePlane = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.52, 8, 8), faceMat);
+  const fPos = facePlane.geometry.attributes.position;
+  for (let i = 0; i < fPos.count; i++) {
+    const px = fPos.getX(i);
+    const py = fPos.getY(i);
+    fPos.setZ(i, -0.20 * (px * px + py * py * 0.42));
   }
   facePlane.geometry.computeVertexNormals();
-  facePlane.position.set(0, -0.04, 0.22);
+  facePlane.position.set(0, -0.03, 0.22);
   headPivot.add(facePlane);
 
-  // Santa hat & fur trim sitting atop headPivot
-  const hatFur = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.058, 8, 16), furMat);
+  // Santa hat atop hood
+  const hatFur = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.058, 8, 16), furMat);
   hatFur.rotation.x = Math.PI / 2 + 0.15;
-  hatFur.position.set(0, 0.15, 0.01);
-  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.58, 10), coatMat);
-  hatCone.position.set(-0.08, 0.38, -0.05);
+  hatFur.position.set(0, 0.16, 0.01);
+  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.60, 10), coatMat);
+  hatCone.position.set(-0.08, 0.40, -0.05);
   hatCone.rotation.set(-0.22, 0, 0.52);
-  const hatPom = new THREE.Mesh(new THREE.SphereGeometry(0.074, 8, 8), furMat);
-  hatPom.position.set(-0.27, 0.15, -0.08);
+  const hatPom = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), furMat);
+  hatPom.position.set(-0.28, 0.16, -0.08);
   headPivot.add(hatFur, hatCone, hatPom);
 
-  // Optional external GLB hook
   loadSantaModel().then((glb) => {
-    if (glb) {
-      root.add(glb);
-    }
+    if (glb) root.add(glb);
   });
 
   // =========================================================================
-  // REAL-TIME 3D CLIMAX STATE MACHINE (0.0s -> 7.1s after t = 90.0s)
+  // RE-TIMED ~14.8-SECOND DELIBERATE CINEMATIC ENDING TIMELINE
   // =========================================================================
-  // 0.00 - 0.80s: Door Smash (door blasts open, warm tree/hearth flicker back on)
-  // 0.80 - 2.10s: Auto Stand Up from Pillow Castle (y: 0.58 -> 1.58m), Santa strides into room
-  // 2.10 - 3.00s: THE HEAD CHOP (Thief stumbles in -> Santa swings axe -> decapitation at 2.65s!)
-  // 3.00 - 5.00s: 2.0s Dead-Silent Relief Beat (backlit chest heaving, warm lights gutter dim)
-  // 5.00 - 5.25s: 180° Neck Snap (bone_crack -> headPivot snaps PI -> 0 in 0.16s!)
-  // 5.25 - 6.40s: Zombie Santa Reveal & Full-Body Sprint Lunge into standing camera -> Slam to #000
-  // 6.40 - 7.10s: Pure Black Dead Silence -> True Ending card
+  // Beat 1:  0.00 -  2.20s : Door Smash + Stand Up from Pillow Castle (y: 0.58 -> 1.58m), hold snowy doorway
+  // Beat 2:  2.20 -  4.20s : Close Look at Monster (Thief scurries into doorway light, FOV 64 -> 48°)
+  // Beat 3:  4.20 -  6.20s : Santa strides in (boot Y===0), axe chop at 5.42s -> live rolling physics head!
+  // Beat 4:  6.20 -  8.20s : Exact 2.0s Dead-Silent Relief Pause (backlit chest slowly heaving)
+  // Beat 5:  8.20 - 11.80s : bone_crack -> Slow 180° turn (0.9s) stopping tilted ~16° + FOV 48->30°
+  //                          + cold under-light fades ON revealing santa_grin.jpeg + evil-laugh.mp3 (3.20s synced!)
+  // Beat 6: 11.80 - 13.60s : Laugh cuts mid-breath -> snap upright to santa_zombie.jpg + zombie_roar + sprint lunge
+  // Beat 7: 13.60 - 14.80s : 1.2s pure #000000 dead silence -> SURVIVED 90s — TRUE ENDING
   let active = false;
   let seqTime = 0;
 
   let fDoorSmash = false;
-  let fThiefRush = false;
+  let fThiefShowcase = false;
   let fAxeChop = false;
   let fSilence = false;
-  let fNeckSnap = false;
-  let fZombieLunge = false;
+  let fBoneCrack = false;
+  let fEvilLaugh = false;
+  let fZombieSnap = false;
   let fCutBlack = false;
   let fTrueEnding = false;
 
-  const entryStart = new THREE.Vector3(5.05, 0, -1.05);
-  const strideStop = new THREE.Vector3(2.25, 0, -1.05);
+  let underLightStrength = 0;
+  let strobeActive = false;
+
+  const entryStart = new THREE.Vector3(5.2, 0, -1.05);
   const chopPos = new THREE.Vector3(1.88, 0, -1.05);
   const lungeStart = new THREE.Vector3();
   const faceWorld = new THREE.Vector3();
@@ -228,12 +250,21 @@ export function createSantaClimax(scene, callbacks = {}) {
   function start() {
     active = true;
     seqTime = 0;
-    fDoorSmash = fThiefRush = fAxeChop = fSilence = fNeckSnap = fZombieLunge = fCutBlack = fTrueEnding = false;
+    fDoorSmash = fThiefShowcase = fAxeChop = fSilence = fBoneCrack = fEvilLaugh = fZombieSnap = fCutBlack = fTrueEnding = false;
+    underLightStrength = 0;
+    strobeActive = false;
 
-    root.visible = true;
+    if (grinTex) {
+      faceMat.map = grinTex;
+      faceMat.needsUpdate = true;
+    }
+
+    root.visible = false; // stays hidden outside doorway until Beat 3 stride-in!
     root.position.copy(entryStart);
-    root.rotation.set(0, -Math.PI * 0.5, 0); // facing -X into the living room
-    headPivot.rotation.set(0.14, Math.PI, 0); // head turned 180° away (backlit shadow silhouette)
+    root.rotation.set(0, -Math.PI * 0.5, 0);
+    torsoGroup.position.set(0, 1.36, 0);
+    torsoGroup.rotation.set(0, 0, 0);
+    headPivot.rotation.set(0.12, Math.PI, 0); // turned 180° away until Beat 5
     armR.rotation.set(-0.2, 0, 0);
     armL.rotation.set(0.1, 0, 0);
     legL.rotation.set(0, 0, 0);
@@ -248,150 +279,215 @@ export function createSantaClimax(scene, callbacks = {}) {
 
   function getSubPhase() {
     if (!active) return 'idle';
-    if (seqTime < 3.0) return 'heroic';
-    if (seqTime < 5.0) return 'silence';
-    if (seqTime < 6.4) return 'zombie';
+    if (seqTime < 6.2) return 'heroic';
+    if (seqTime < 8.2) return 'silence';
+    if (seqTime < 11.8) return 'grin';
+    if (seqTime < 13.6) return 'zombie';
     return 'blackout';
   }
 
-  function update(dt, playerCam, gun) {
+  function update(dt, playerCam, gun, thief, getLaughEnergy) {
     if (!active) return;
     seqTime += dt;
 
-    // 1. 0.00 - 0.80s: HEROIC DOOR SMASH
-    if (seqTime < 0.80) {
+    // =========================================================================
+    // BEAT 1 (0.00 - 2.20s): DOOR SMASH & STANDING UP FROM PILLOW CASTLE
+    // =========================================================================
+    if (seqTime < 2.20) {
       if (!fDoorSmash) {
         fDoorSmash = true;
         if (callbacks.onDoorSmash) callbacks.onDoorSmash();
       }
-      playerCam.setCinematicLookAt(new THREE.Vector3(4.2, 1.35, -1.05), 4.6);
+      const standU = Math.max(0, Math.min(1, (seqTime - 0.35) / 1.55));
+      playerCam.setStandUpProgress(standU);
+      gun.setLoweredProgress(standU * 0.85);
+      playerCam.setCinematicFov(62);
+      playerCam.setCinematicLookAt(new THREE.Vector3(4.3, 1.38, -1.05), 3.8);
       return;
     }
 
-    // 2. 0.80 - 2.10s: AUTO STAND UP FROM PILLOW CASTLE + SANTA STRIDES POWERFULLY INTO ROOM
-    if (seqTime < 2.10) {
-      const u = (seqTime - 0.80) / 1.30;
-      playerCam.setStandUpProgress(u);
-      gun.setLoweredProgress(u);
-      playerCam.setCinematicLookAt(new THREE.Vector3(2.4, 1.38, -1.05), 4.2);
-
-      // Powerful walking stride inward from doorway
-      root.position.lerpVectors(entryStart, strideStop, u);
-      const stepPhase = u * Math.PI * 4.0;
-      legL.rotation.x = Math.sin(stepPhase) * 0.45;
-      legR.rotation.x = -Math.sin(stepPhase) * 0.45;
-      armL.rotation.x = -Math.sin(stepPhase) * 0.35;
-      root.position.y = Math.abs(Math.sin(stepPhase)) * 0.06;
-      return;
-    }
-
-    // 3. 2.10 - 3.00s: THE HEAD CHOP!
-    if (seqTime < 3.00) {
+    // =========================================================================
+    // BEAT 2 (2.20 - 4.20s): CLOSE LOOK AT THE MONSTER IN DOORWAY LIGHT
+    // =========================================================================
+    if (seqTime < 4.20) {
       playerCam.setStandUpProgress(1.0);
       gun.setLoweredProgress(1.0);
-
-      if (!fThiefRush) {
-        fThiefRush = true;
-        if (callbacks.onThiefRush) callbacks.onThiefRush();
+      if (!fThiefShowcase) {
+        fThiefShowcase = true;
+        if (callbacks.onThiefShowcase) callbacks.onThiefShowcase();
       }
+      const u = (seqTime - 2.20) / 2.00;
+      playerCam.setCinematicFov(62 - u * 14); // smooth push-in 62° -> 48°
+      playerCam.setCinematicLookAt(thief.getShowcaseFocusPos(), 4.5);
+      return;
+    }
 
-      const local = seqTime - 2.10; // 0..0.90s
-      const stepU = Math.min(1, local / 0.45);
-      root.position.lerpVectors(strideStop, chopPos, stepU);
-      root.position.y = 0;
-      legL.rotation.x *= Math.exp(-8 * dt);
-      legR.rotation.x *= Math.exp(-8 * dt);
+    // =========================================================================
+    // BEAT 3 (4.20 - 6.20s): SANTA STRIDES IN & DECAPITATES THE CHIMNEY THIEF
+    // =========================================================================
+    if (seqTime < 6.20) {
+      root.visible = true;
+      const local = seqTime - 4.20; // 0..2.0s
 
-      // Raise heavy axe high (0..0.38s) then weighty downward swing (0.38..0.55s -> impact at 2.65s!)
-      if (local < 0.38) {
-        armR.rotation.x = -2.25 * (local / 0.38);
-      } else if (local < 0.56) {
-        const sw = (local - 0.38) / 0.18;
-        armR.rotation.x = -2.25 + sw * 2.85;
+      // Stride powerfully from right doorway (5.2 -> 1.88) keeping boots grounded at Y = 0
+      const walkU = Math.min(1, local / 0.95);
+      root.position.lerpVectors(entryStart, chopPos, walkU);
+      root.position.y = 0; // strict boot Y === 0 grounding!
+      if (walkU < 1) {
+        const step = walkU * Math.PI * 3.0;
+        legL.rotation.x = Math.sin(step) * 0.45;
+        legR.rotation.x = -Math.sin(step) * 0.45;
+        armL.rotation.x = -Math.sin(step) * 0.32;
       } else {
-        armR.rotation.x += (0.35 - armR.rotation.x) * Math.min(1, dt * 7);
+        legL.rotation.x *= Math.exp(-8 * dt);
+        legR.rotation.x *= Math.exp(-8 * dt);
       }
 
-      if (seqTime >= 2.65 && !fAxeChop) {
+      // Wind up heavy axe (0.65..1.05s) -> weighty downward chop (1.05..1.25s -> impact at 5.42s!)
+      if (local >= 0.65 && local < 1.05) {
+        const w = (local - 0.65) / 0.40;
+        armR.rotation.x = -2.35 * w;
+      } else if (local >= 1.05 && local < 1.26) {
+        const sw = (local - 1.05) / 0.21;
+        armR.rotation.x = -2.35 + sw * 2.95;
+      } else if (local >= 1.26) {
+        armR.rotation.x += (0.30 - armR.rotation.x) * Math.min(1, dt * 6);
+      }
+
+      if (seqTime >= 5.42 && !fAxeChop) {
         fAxeChop = true;
         if (callbacks.onAxeChop) callbacks.onAxeChop();
       }
 
-      // Track slightly down toward the chop & rolling head on the rug!
-      const lookY = fAxeChop ? 0.65 : 1.15;
-      playerCam.setCinematicLookAt(new THREE.Vector3(1.55, lookY, -1.0), 5.0);
+      playerCam.setCinematicFov(48);
+      // Glance down slightly at the chop & rolling head on floorboards
+      const lookTarget = fAxeChop
+        ? new THREE.Vector3(1.15, 0.58, -0.35)
+        : new THREE.Vector3(1.8, 1.15, -1.05);
+      playerCam.setCinematicLookAt(lookTarget, 4.5);
       return;
     }
 
-    // 4. 3.00 - 5.00s: EXACT 2.0s DEAD-SILENT RELIEF BEAT
-    if (seqTime < 5.00) {
+    // =========================================================================
+    // BEAT 4 (6.20 - 8.20s): EXACT 2.0s DEAD-SILENT RELIEF PAUSE
+    // =========================================================================
+    if (seqTime < 8.20) {
       if (!fSilence) {
         fSilence = true;
         if (callbacks.onSilenceStart) callbacks.onSilenceStart();
       }
-      // Santa's massive backlit chest heaves slowly; player looks up at him in relief
-      const heave = Math.sin((seqTime - 3.0) * 2.4) * 0.025;
+      // Santa's huge backlit chest slowly heaves; standing player looks up in relief
+      const heave = Math.sin((seqTime - 6.20) * 2.3) * 0.028;
       torsoGroup.position.y = 1.36 + heave;
-      armR.rotation.x += (0.22 - armR.rotation.x) * Math.min(1, dt * 4);
-      // Turn torso slightly angled away so the 180° head snap is shocking
-      root.rotation.y = -Math.PI * 0.55;
-      playerCam.setCinematicLookAt(new THREE.Vector3(root.position.x, 1.65, root.position.z), 2.5);
+      armR.rotation.x += (0.20 - armR.rotation.x) * Math.min(1, dt * 4);
+      // Angled slightly away so the upcoming 180° turn hits hard
+      root.rotation.y = -Math.PI * 0.62;
+      playerCam.setCinematicFov(48);
+      playerCam.setCinematicLookAt(new THREE.Vector3(root.position.x, 1.66, root.position.z), 2.6);
       return;
     }
 
-    // 5. 5.00 - 5.25s: VIOLENT 180° NECK SNAP (bone_crack!)
-    if (seqTime < 5.25) {
-      if (!fNeckSnap) {
-        fNeckSnap = true;
-        if (callbacks.onNeckSnap) callbacks.onNeckSnap();
+    // =========================================================================
+    // BEAT 5 (8.20 - 11.80s): SLOW 180° TURN + TILTED KIRA-STYLE EVIL LAUGH!
+    // =========================================================================
+    if (seqTime < 11.80) {
+      if (!fBoneCrack) {
+        fBoneCrack = true;
+        if (callbacks.onBoneCrack) callbacks.onBoneCrack();
       }
-      const u = Math.min(1, (seqTime - 5.00) / 0.16);
-      // Snaps headPivot 180° toward standing player camera
+
+      const local = seqTime - 8.20; // 0..3.60s
+
+      // Trigger trimmed 3.20s evil-laugh.mp3 right at 8.60s so its cackle climax peaks right at 11.80s!
+      if (seqTime >= 8.60 && !fEvilLaugh) {
+        fEvilLaugh = true;
+        if (callbacks.onEvilLaughStart) callbacks.onEvilLaughStart();
+      }
+
+      // Slowly rotate headPivot 180° over ~0.9s (Math.PI -> 0 toward player), stopping tilted ~16° (0.28 rad) sideways!
+      const turnU = Math.min(1, local / 0.90);
+      const easeTurn = turnU * turnU * (3 - 2 * turnU);
       root.lookAt(playerCam.camera.position.x, 0, playerCam.camera.position.z);
-      headPivot.rotation.set(-0.05, Math.PI * (1 - u), Math.sin(u * Math.PI) * 0.28);
-      playerCam.setCinematicLookAt(getFaceWorldPos(), 14.0);
+
+      // Live AnalyserNode RMS from evil-laugh.mp3 drives physical head/shoulder laughter shudders!
+      const laughEnergy = getLaughEnergy ? getLaughEnergy() : 0;
+      const laughJitter = laughEnergy * 0.14;
+      const shoulderPump = laughEnergy * 0.055;
+
+      const tiltTarget = 0.28; // ~16° unhinged sideways head tilt!
+      headPivot.rotation.set(
+        -0.06 + Math.sin(seqTime * 34) * laughJitter * 0.7,
+        Math.PI * (1 - easeTurn),
+        easeTurn * tiltTarget + Math.cos(seqTime * 29) * laughJitter
+      );
+
+      // Quivering shoulders synced to each laugh burst
+      torsoGroup.position.y = 1.36 + shoulderPump + Math.sin(seqTime * 24) * 0.008;
+      torsoGroup.rotation.z = Math.sin(seqTime * 18) * (0.012 + laughEnergy * 0.045);
+
+      // Camera slowly dollies & zooms tight onto his grinning head (FOV 48° -> 30°), cold under-light fades ON!
+      const dollyU = Math.min(1, local / 3.4);
+      underLightStrength = Math.min(1, local / 1.4);
+      playerCam.setDollyForward(dollyU * 0.85);
+      playerCam.setCinematicFov(48 - dollyU * 18);
+      playerCam.setCinematicLookAt(getFaceWorldPos(), 7.5);
       return;
     }
 
-    // 6. 5.25 - 6.40s: ZOMBIE SANTA REVEAL & FULL-BODY SPRINT LUNGE INTO CAMERA!
-    if (seqTime < 6.40) {
-      if (!fZombieLunge) {
-        fZombieLunge = true;
+    // =========================================================================
+    // BEAT 6 (11.80 - 13.60s): EXPRESSION SNAP TO santa_zombie.jpg & SPRINT LUNGE!
+    // =========================================================================
+    if (seqTime < 13.60) {
+      if (!fZombieSnap) {
+        fZombieSnap = true;
         lungeStart.copy(root.position);
-        if (callbacks.onZombieLunge) callbacks.onZombieLunge();
+        if (zombieTex) {
+          faceMat.map = zombieTex;
+          faceMat.needsUpdate = true;
+        }
+        strobeActive = true;
+        if (callbacks.onZombieSnapAndLunge) callbacks.onZombieSnapAndLunge();
       }
-      const local = seqTime - 5.25; // 0..1.15s
-      // 0.25s horrifying cold under-lit stare, then explosive full-body sprint into lens!
-      const sprintU = local < 0.24 ? 0 : Math.min(1, (local - 0.24) / 0.86);
-      const ease = sprintU * sprintU;
+
+      const local = seqTime - 11.80; // 0..1.80s
+      // Snap head dead upright immediately into hollowed zombie stare, then violent full-body sprint lunge!
+      const sprintU = local < 0.22 ? 0 : Math.min(1, (local - 0.22) / 1.45);
+      const ease = sprintU * sprintU * (0.35 + 0.65 * sprintU);
 
       const camPos = playerCam.camera.position;
-      const stopPt = new THREE.Vector3(camPos.x, 0, camPos.z - 0.52);
+      const stopPt = new THREE.Vector3(camPos.x, 0, camPos.z - 0.48);
       root.position.lerpVectors(lungeStart, stopPt, ease);
       root.lookAt(camPos.x, 0, camPos.z);
 
-      // Violent sprinting limb pump & raised chopping axe
       if (sprintU > 0) {
         const runPhase = local * 22;
         legL.rotation.x = Math.sin(runPhase) * 0.85;
         legR.rotation.x = -Math.sin(runPhase) * 0.85;
-        root.position.y = Math.abs(Math.sin(runPhase)) * 0.11;
+        root.position.y = Math.abs(Math.sin(runPhase)) * 0.09;
       }
-      armR.rotation.x = -1.75;
+      armR.rotation.x = -1.78;
       armL.rotation.x = -1.15;
-      headPivot.rotation.set(-0.04, 0, Math.sin(local * 44) * 0.12);
+      torsoGroup.rotation.z = 0;
+      headPivot.rotation.set(-0.04, 0, Math.sin(local * 46) * 0.09);
+
+      underLightStrength = Math.sin(local * 65) > -0.2 ? 1.55 : 0.45; // harsh cold strobe flicker!
+      playerCam.setCinematicFov(30 + sprintU * 24);
       playerCam.setCinematicLookAt(getFaceWorldPos(), 18.0);
-      playerCam.addShake(0.05 + sprintU * 0.14);
+      playerCam.addShake(0.06 + sprintU * 0.16);
       return;
     }
 
-    // 7. 6.40 - 7.10s: HARD SLAM TO PURE #000000 -> 0.7s DEAD SILENCE -> TRUE ENDING
+    // =========================================================================
+    // BEAT 7 (13.60 - 14.80s): HARD SLAM TO #000000 -> 1.2s DEAD SILENCE -> END CARD
+    // =========================================================================
     if (!fCutBlack) {
       fCutBlack = true;
+      strobeActive = false;
+      underLightStrength = 0;
       if (callbacks.onCutToBlack) callbacks.onCutToBlack();
     }
 
-    if (seqTime >= 7.10 && !fTrueEnding) {
+    if (seqTime >= 14.80 && !fTrueEnding) {
       fTrueEnding = true;
       document.body.classList.remove('hide-cursor');
       if (callbacks.onShowTrueEnding) callbacks.onShowTrueEnding();
@@ -401,15 +497,24 @@ export function createSantaClimax(scene, callbacks = {}) {
   function reset() {
     active = false;
     seqTime = 0;
+    underLightStrength = 0;
+    strobeActive = false;
     root.visible = false;
+    if (grinTex) {
+      faceMat.map = grinTex;
+      faceMat.needsUpdate = true;
+    }
     document.body.classList.remove('hide-cursor');
   }
 
   return {
+    preloadPromise,
     root,
     start,
     getSubPhase,
     getFaceWorldPos,
+    getUnderLightStrength: () => underLightStrength,
+    isStrobeActive: () => strobeActive,
     isActive: () => active,
     update,
     reset

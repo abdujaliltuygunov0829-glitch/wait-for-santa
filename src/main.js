@@ -96,37 +96,41 @@ const thief = createChimneyThief(scene, propsRefs, physics, particles, {
 
 const santa = createSantaClimax(scene, {
   onDoorSmash: () => {
-    // 0.0s: Kill clock_tick & lingering thief SFX -> blast right front door open!
+    // Beat 1 (0.0s): Kill clock_tick & all Act 2 audio -> blast front door open with wood splinters!
     audio.playDoorSmashAndKillClock();
     propsRefs.smashDoor();
     playerCam.addShake(0.22);
   },
-  onThiefRush: () => {
-    // 2.1s: Thief stumbles onto center rug under bright doorway light (olive skin revealed!)
-    thief.startAct3Rush();
+  onThiefShowcase: () => {
+    // Beat 2 (2.2s): Close look at Chimney Thief scurrying into bright doorway light on center rug
+    thief.startAct3Showcase();
   },
   onAxeChop: () => {
-    // 2.65s: THE HEAD CHOP! Physically sever Thief's head into live cannon-es rolling physics body!
+    // Beat 3 (5.42s): THE DECAPITATION! Physically sever head into live cannon-es rolling rigid body!
     audio.playAxeThudAndSilence();
     thief.triggerDecapitation();
     playerCam.addShake(0.24);
     hitStopUntilMs = performance.now() + 40;
   },
   onSilenceStart: () => {
-    // 3.0s - 5.0s: Exact 2.0s dead-silent relief beat (already silenced on axe chop)
+    // Beat 4 (6.2s - 8.2s): 2.0s dead-silent relief pause (already silenced on axe chop)
   },
-  onNeckSnap: () => {
-    // 5.0s: Violent 180° neck snap!
+  onBoneCrack: () => {
+    // Beat 5 (8.2s): Faint dry bone_crack -> slow 180° tilted Kira-style head turn
     audio.playBoneCrack();
-    playerCam.addShake(0.11);
+    playerCam.addShake(0.06);
   },
-  onZombieLunge: () => {
-    // 5.25s: Cold under-light pops ON -> Zombie Santa full-body sprint lunge!
+  onEvilLaughStart: () => {
+    // Beat 5 (8.60s - 11.80s): Trimmed 3.20s evil-laugh.mp3 with live AnalyserNode shudder sync!
+    audio.playEvilLaugh();
+  },
+  onZombieSnapAndLunge: () => {
+    // Beat 6 (11.8s): Laugh cuts mid-breath -> expression snaps to santa_zombie.jpg + zombie_roar + lunge!
     audio.playZombieRoar();
-    playerCam.addShake(0.20);
+    playerCam.addShake(0.22);
   },
   onCutToBlack: () => {
-    // 6.40s: Slam to pure #000000 & cut roar tail abruptly
+    // Beat 7 (13.6s): Hard slam to #000000 cutting roar abruptly -> 1.2s dead silence
     audio.cutRoarAndAllSound();
     overlay.setHardBlackout(true);
     gun.setVisible(false);
@@ -140,8 +144,8 @@ const santa = createSantaClimax(scene, {
 
 const overlay = createOverlay(startGame, replayGame);
 
-// Pre-fetch all 14 real SFX ArrayBuffers before ENTER unlocks
-audio.prefetchAll().then(() => {
+// Preload ALL 15 SFX clips + BOTH santa_grin.jpeg & santa_zombie.jpg before ENTER becomes clickable!
+Promise.all([audio.prefetchAll(), santa.preloadPromise]).then(() => {
   assetsReady = true;
   overlay.setEnterReady();
 });
@@ -449,7 +453,7 @@ function animate(nowMs) {
   const isPhase3 = isAct2 && gameTime >= 70.0;
   const isAct3Heroic = gameState === 'climax' && santaPhase === 'heroic';
   const isAct3Silence = gameState === 'climax' && santaPhase === 'silence';
-  const isAct4 = gameState === 'climax' && (santaPhase === 'zombie' || santaPhase === 'blackout');
+  const isAct4 = gameState === 'climax' && (santaPhase === 'grin' || santaPhase === 'zombie' || santaPhase === 'blackout');
 
   const phaseInfo = {
     isAct1,
@@ -460,7 +464,8 @@ function animate(nowMs) {
     isAct3Heroic,
     isAct3Silence,
     isAct4,
-    zombieFacePos: isAct4 ? santa.getFaceWorldPos() : null
+    zombieFacePos: isAct4 ? santa.getFaceWorldPos() : null,
+    underLightStrength: isAct4 ? santa.getUnderLightStrength() : 0
   };
 
   playerCam.setAct1Mode(isAct1);
@@ -488,7 +493,7 @@ function animate(nowMs) {
     overlay.setReticleOnTarget(aimingAtThief);
   } else if (gameState === 'climax') {
     gun.update(dt, elapsedSec, sway);
-    santa.update(dt, playerCam, gun);
+    santa.update(dt, playerCam, gun, thief, audio.getLaughEnergy);
   }
 
   propsRefs.update(dt, elapsedSec);

@@ -10,6 +10,7 @@ export const SFX_FILES = {
   clock_tick: './assets/sfx/clock_tick.mp3',
   door_creak: './assets/sfx/door_creak.mp3',
   door_smash: './assets/sfx/door_smash.mp3',
+  evil_laugh: './assets/sfx/evil-laugh.mp3',
   floor_creak: './assets/sfx/floor_creak.mp3',
   gun_pump: './assets/sfx/gun_pump.mp3',
   hit_thwack: './assets/sfx/hit_thwack.mp3',
@@ -87,6 +88,9 @@ export function createAudioEngine() {
   let clockLoopSource = null;
   let clockLoopGain = null;
   let clockIsLoopFile = false;
+  let activeLaughSource = null;
+  let laughAnalyser = null;
+  let laughTimeBuf = null;
   let activeRoarSource = null;
 
   let inDeadSilence = false;
@@ -233,6 +237,12 @@ export function createAudioEngine() {
       sfxGain.connect(compressor);
       compressor.connect(masterGain);
       masterGain.connect(ctx.destination);
+
+      laughAnalyser = ctx.createAnalyser();
+      laughAnalyser.fftSize = 256;
+      laughAnalyser.smoothingTimeConstant = 0.5;
+      laughTimeBuf = new Uint8Array(laughAnalyser.fftSize);
+      laughAnalyser.connect(sfxGain);
 
       ctx.onstatechange = syncUnlockBadge;
     }
@@ -474,8 +484,53 @@ export function createAudioEngine() {
     playCue('axe_thud', { volume: 1.0, bus: 'sfx', when: now, track: false });
   }
 
-  function playBoneCrack() { playCue('bone_crack', { volume: 1.0, bus: 'sfx', track: false }); }
-  function playZombieRoar() { activeRoarSource = playCue('zombie_roar', { volume: 1.0, bus: 'sfx', track: false }); }
+  function playBoneCrack() { playCue('bone_crack', { volume: 0.92, bus: 'sfx', track: false }); }
+
+  function playEvilLaugh() {
+    if (!ctx || !buffers.evil_laugh || !laughAnalyser) return;
+    stopEvilLaugh();
+    const src = ctx.createBufferSource();
+    src.buffer = buffers.evil_laugh;
+    const g = ctx.createGain();
+    g.gain.value = 0.98;
+    src.connect(g);
+    g.connect(laughAnalyser);
+    src.onended = () => {
+      if (activeLaughSource === src) activeLaughSource = null;
+      try { src.disconnect(); g.disconnect(); } catch (_) {}
+    };
+    activeLaughSource = src;
+    src.start(ctx.currentTime);
+  }
+
+  function stopEvilLaugh() {
+    if (activeLaughSource) {
+      try {
+        activeLaughSource.onended = null;
+        activeLaughSource.stop();
+      } catch (_) {}
+      try { activeLaughSource.disconnect(); } catch (_) {}
+      activeLaughSource = null;
+    }
+  }
+
+  // Real-time time-domain RMS energy (0..1) from active evil-laugh.mp3 for physical head/shoulder shudder!
+  function getLaughEnergy() {
+    if (!activeLaughSource || !laughAnalyser || !laughTimeBuf) return 0;
+    laughAnalyser.getByteTimeDomainData(laughTimeBuf);
+    let sumSq = 0;
+    for (let i = 0; i < laughTimeBuf.length; i++) {
+      const v = (laughTimeBuf[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / laughTimeBuf.length);
+    return Math.min(1, rms * 3.4);
+  }
+
+  function playZombieRoar() {
+    stopEvilLaugh();
+    activeRoarSource = playCue('zombie_roar', { volume: 1.0, bus: 'sfx', track: false });
+  }
 
   function cutRoarAndAllSound() {
     if (!ctx) return;
@@ -485,6 +540,7 @@ export function createAudioEngine() {
     stopAllActiveSources();
     stopClockLoop();
     stopWindLoop();
+    stopEvilLaugh();
     ambienceGain.gain.cancelScheduledValues(now);
     ambienceGain.gain.setValueAtTime(0.0001, now);
     sfxGain.gain.cancelScheduledValues(now);
@@ -547,6 +603,7 @@ export function createAudioEngine() {
     stopAllActiveSources();
     stopClockLoop();
     stopWindLoop();
+    stopEvilLaugh();
     nextTickTime = 0;
     tickAccent = false;
     nextDoorCreakTimer = 10 + Math.random() * 7;
@@ -581,6 +638,9 @@ export function createAudioEngine() {
     playDoorSmashAndKillClock,
     playAxeThudAndSilence,
     playBoneCrack,
+    playEvilLaugh,
+    stopEvilLaugh,
+    getLaughEnergy,
     playZombieRoar,
     cutRoarAndAllSound
   };

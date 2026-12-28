@@ -1,8 +1,10 @@
-// True 3D Living Room + Cozy Pillow Castle / Blanket Fort Vantage
-// Uses optimized textures from /public/assets/textures/ (wood_floor, brick_chimney, wallpaper_suburban),
-// integrated right-wall exterior door frame (zero floating transom!), and quilted pillow fort framing camera.
+// True 3D Living Room + Authentic Pulled-Back Pillow Castle / Blanket Fort (v2-3d Pass 2)
+// - Rear +Z wall extended to z=+5.1, pillow fort & prone camera pulled back ~1.45m for wide room sightlines
+// - Stackable rectangular RoundedBoxGeometry cushions with natural sagging creases & fabric quilt/plaid textures
+// - Draped sagging blanket canopy overhang with pinned warm fairy-light bulbs along inner seams
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 const TEX_BASE = './assets/textures/';
 
@@ -49,31 +51,107 @@ function createRugTexture() {
   return tex;
 }
 
-function createQuiltTexture(baseHex, stitchHex) {
+// Realistic woven quilted cotton / plaid flannel blanket fabric textures + matching bump map
+function createFabricMaps(style = 'plaid') {
+  const size = 256;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = size;
+  c.height = size;
   const g = c.getContext('2d');
-  g.fillStyle = baseHex;
-  g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = stitchHex;
-  g.lineWidth = 2;
-  for (let i = -128; i < 256; i += 24) {
-    g.beginPath();
-    g.moveTo(i, 0);
-    g.lineTo(i + 128, 128);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(i + 128, 0);
-    g.lineTo(i, 128);
-    g.stroke();
+
+  const b = document.createElement('canvas');
+  b.width = size;
+  b.height = size;
+  const bg = b.getContext('2d');
+  bg.fillStyle = '#808080';
+  bg.fillRect(0, 0, size, size);
+
+  if (style === 'plaid') {
+    // Cozy vintage winter crimson/pine tartan blanket
+    g.fillStyle = '#562928';
+    g.fillRect(0, 0, size, size);
+    g.fillStyle = 'rgba(30, 56, 44, 0.72)';
+    for (let i = 0; i < size; i += 64) {
+      g.fillRect(i, 0, 24, size);
+      g.fillRect(0, i, size, 24);
+    }
+    g.fillStyle = 'rgba(218, 188, 138, 0.45)';
+    for (let i = 10; i < size; i += 64) {
+      g.fillRect(i, 0, 4, size);
+      g.fillRect(0, i, size, 4);
+    }
+    g.fillStyle = 'rgba(18, 16, 18, 0.35)';
+    for (let i = 40; i < size; i += 64) {
+      g.fillRect(i, 0, 6, size);
+      g.fillRect(0, i, size, 6);
+    }
+  } else if (style === 'quilt_cream') {
+    // Warm quilted ivory/oatmeal cotton cushion
+    g.fillStyle = '#8a7c6c';
+    g.fillRect(0, 0, size, size);
+    g.strokeStyle = 'rgba(54, 44, 36, 0.42)';
+    g.lineWidth = 3;
+    bg.strokeStyle = '#383838';
+    bg.lineWidth = 4;
+    for (let i = -size; i < size * 2; i += 32) {
+      g.beginPath(); g.moveTo(i, 0); g.lineTo(i + size, size); g.stroke();
+      g.beginPath(); g.moveTo(i + size, 0); g.lineTo(i, size); g.stroke();
+      bg.beginPath(); bg.moveTo(i, 0); bg.lineTo(i + size, size); bg.stroke();
+      bg.beginPath(); bg.moveTo(i + size, 0); bg.lineTo(i, size); bg.stroke();
+    }
+  } else {
+    // Muted woven pine-grey flannel sofa cushion
+    g.fillStyle = '#485950';
+    g.fillRect(0, 0, size, size);
+    g.strokeStyle = 'rgba(22, 30, 26, 0.32)';
+    g.lineWidth = 2;
+    for (let i = 0; i < size; i += 16) {
+      g.beginPath(); g.moveTo(i, 0); g.lineTo(i, size); g.stroke();
+      g.beginPath(); g.moveTo(0, i); g.lineTo(size, i); g.stroke();
+    }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+
+  // Fine woven cotton grain noise on both diffuse and bump
+  for (let i = 0; i < 2400; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
+    g.fillRect(x, y, 2, 2);
+    bg.fillStyle = i % 2 === 0 ? '#969696' : '#6c6c6c';
+    bg.fillRect(x, y, 2, 2);
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 2);
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const bumpMap = new THREE.CanvasTexture(b);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 2);
+
+  return { map, bumpMap };
+}
+
+// Builds a soft beveled rectangular cushion with slight organic sagging creases (NO smooth spheres/eggs!)
+function createSoftCushionMesh(w, h, d, material, seed = 0) {
+  const geo = new RoundedBoxGeometry(w, h, d, 4, Math.min(w, h, d) * 0.24);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const nx = x / (w * 0.5);
+    const nz = z / (d * 0.5);
+    // Gentle pillow plumpness in middle + subtle fabric crease waves
+    const puff = (1 - 0.14 * (nx * nx + nz * nz)) * (y >= 0 ? 1.04 : 0.98);
+    const crease = Math.sin(x * 7.5 + seed) * Math.cos(z * 6.5 - seed) * 0.012;
+    pos.setXYZ(i, x, y * puff + crease, z);
+  }
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 function buildWindowFrame(width, height, frostMat, trimMat) {
@@ -113,10 +191,10 @@ export function createRoom(scene) {
   const roomGroup = new THREE.Group();
   roomGroup.name = 'LivingRoom3D';
 
-  const woodTex = loadTiledTexture(loader, 'wood_floor.jpg', 4.5, 4.5);
+  const woodTex = loadTiledTexture(loader, 'wood_floor.jpg', 4.5, 5.5);
   const brickTex = loadTiledTexture(loader, 'brick_chimney.jpg', 1.8, 2.4);
-  const wallTex = loadTiledTexture(loader, 'wallpaper_suburban.jpg', 4.0, 1.5);
-  const wallNarrowTex = loadTiledTexture(loader, 'wallpaper_suburban.jpg', 1.2, 1.5);
+  const wallTex = loadTiledTexture(loader, 'wallpaper_suburban.jpg', 4.8, 1.5);
+  const wallNarrowTex = loadTiledTexture(loader, 'wallpaper_suburban.jpg', 1.3, 1.5);
 
   const floorMat = new THREE.MeshStandardMaterial({
     map: woodTex,
@@ -165,16 +243,17 @@ export function createRoom(scene) {
 
   const W = 8.8; // x: -4.4 .. +4.4
   const H = 3.35;
-  const D = 7.0; // z: -3.4 .. +3.6
   const backZ = -3.4;
-  const frontZ = 3.6;
+  const frontZ = 5.1; // Extended rear +Z wall (+1.5m) for pulled-back Pillow Castle sightlines
+  const D = frontZ - backZ; // 8.5m
+  const midZ = (backZ + frontZ) * 0.5;
   const leftX = -4.4;
   const rightX = 4.4;
 
   // Dark oak hardwood floor
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, 0, (backZ + frontZ) * 0.5);
+  floor.position.set(0, 0, midZ);
   floor.receiveShadow = true;
   roomGroup.add(floor);
 
@@ -184,23 +263,23 @@ export function createRoom(scene) {
     new THREE.MeshStandardMaterial({ color: '#4f4e48', roughness: 0.95 })
   );
   ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, H, (backZ + frontZ) * 0.5);
+  ceiling.position.set(0, H, midZ);
   roomGroup.add(ceiling);
 
   // Persian rug
   const rug = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.8, 2.8),
+    new THREE.PlaneGeometry(3.8, 3.0),
     new THREE.MeshStandardMaterial({ map: createRugTexture(), roughness: 0.96, color: '#b5aa9c' })
   );
   rug.rotation.x = -Math.PI / 2;
-  rug.position.set(0, 0.006, -0.75);
+  rug.position.set(0, 0.006, -0.65);
   rug.receiveShadow = true;
   roomGroup.add(rug);
 
-  // Left wall & behind-fort wall
+  // Left wall & extended rear wall
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wallMat);
   leftWall.rotation.y = Math.PI / 2;
-  leftWall.position.set(leftX, H * 0.5, (backZ + frontZ) * 0.5);
+  leftWall.position.set(leftX, H * 0.5, midZ);
   leftWall.receiveShadow = true;
   roomGroup.add(leftWall);
 
@@ -210,8 +289,7 @@ export function createRoom(scene) {
   southWall.receiveShadow = true;
   roomGroup.add(southWall);
 
-  // Back wall (z = -3.4) segmented cleanly around twin windows:
-  // Left window x in [-2.15, -0.95], Right window x in [0.95, 2.15], y in [0.90, 2.50]
+  // Back wall (z = -3.4) segmented cleanly around twin frosted windows
   const addBackSeg = (x1, x2, y1, y2) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(x2 - x1, y2 - y1, 0.16), wallNarrowMat);
     m.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, backZ - 0.08);
@@ -226,24 +304,22 @@ export function createRoom(scene) {
   addBackSeg(0.95, 2.15, 2.50, H);
   addBackSeg(2.15, 4.4, 0, H);
 
-  // Twin back windows
   const leftWin = buildWindowFrame(1.2, 1.6, frostMat, trimMat);
   leftWin.position.set(-1.55, 1.70, backZ);
   const rightWin = buildWindowFrame(1.2, 1.6, frostMat, trimMat);
   rightWin.position.set(1.55, 1.70, backZ);
   roomGroup.add(leftWin, rightWin);
 
-  // RIGHT WALL (x = +4.4) segmented cleanly around integrated exterior front door + transom!
-  // Door + transom opening: z in [-1.65, -0.45] (width 1.2m), y in [0.00, 2.66]
+  // Right wall (x = +4.4) segmented cleanly around integrated front door + transom
   const addRightSeg = (z1, z2, y1, y2) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(0.18, y2 - y1, z2 - z1), wallNarrowMat);
     m.position.set(rightX + 0.09, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
     m.receiveShadow = true;
     roomGroup.add(m);
   };
-  addRightSeg(backZ, -1.65, 0, H);         // Wall north of door
-  addRightSeg(-1.65, -0.45, 2.66, H);      // Wall directly above transom (zero floating transom!)
-  addRightSeg(-0.45, frontZ, 0, H);        // Wall south of door
+  addRightSeg(backZ, -1.65, 0, H);
+  addRightSeg(-1.65, -0.45, 2.66, H);
+  addRightSeg(-0.45, frontZ, 0, H);
 
   // Baseboards & crown molding
   const addTrim = (w, h, d, x, y, z) => {
@@ -251,13 +327,13 @@ export function createRoom(scene) {
     m.position.set(x, y, z);
     roomGroup.add(m);
   };
-  addTrim(0.06, 0.16, D, leftX + 0.03, 0.08, (backZ + frontZ) * 0.5);
+  addTrim(0.06, 0.16, D, leftX + 0.03, 0.08, midZ);
   addTrim(W, 0.16, 0.06, 0, 0.08, backZ + 0.03);
   addTrim(W, 0.16, 0.06, 0, 0.08, frontZ - 0.03);
   addTrim(0.06, 0.16, 1.75, rightX - 0.03, 0.08, -2.52);
-  addTrim(0.06, 0.16, 4.05, rightX - 0.03, 0.08, 1.57);
-  addTrim(0.08, 0.12, D, leftX + 0.04, H - 0.06, (backZ + frontZ) * 0.5);
-  addTrim(0.08, 0.12, D, rightX - 0.04, H - 0.06, (backZ + frontZ) * 0.5);
+  addTrim(0.06, 0.16, frontZ + 0.45, rightX - 0.03, 0.08, (frontZ - 0.45) * 0.5);
+  addTrim(0.08, 0.12, D, leftX + 0.04, H - 0.06, midZ);
+  addTrim(0.08, 0.12, D, rightX - 0.04, H - 0.06, midZ);
   addTrim(W, 0.12, 0.08, 0, H - 0.06, backZ + 0.04);
 
   // =========================================================================
@@ -281,7 +357,6 @@ export function createRoom(scene) {
   breast.position.set(-0.08, 2.45, 0);
   fp.add(pierL, pierR, lintel, breast);
 
-  // Pitch-black firebox void
   const firebox = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.05, 1.12), new THREE.MeshBasicMaterial({ color: 0x020202 }));
   firebox.position.set(-0.14, 0.66, 0);
   fp.add(firebox);
@@ -290,7 +365,6 @@ export function createRoom(scene) {
   mantel.position.set(0.08, 1.56, 0);
   fp.add(mantel);
 
-  // Stockings
   ['#5e1f1f', '#253c28'].forEach((col, i) => {
     const st = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.14), new THREE.MeshStandardMaterial({ color: col, roughness: 0.92 }));
     st.position.set(0.56, 1.30, -0.46 - i * 0.28);
@@ -298,7 +372,7 @@ export function createRoom(scene) {
   });
   roomGroup.add(fp);
 
-  // Side table & Act 1 warm lamp
+  // Side table & warm Act 1 lamp
   const lampShadeMat = new THREE.MeshStandardMaterial({
     color: '#d9c8a6',
     emissive: new THREE.Color('#ffaa50'),
@@ -307,92 +381,114 @@ export function createRoom(scene) {
     side: THREE.DoubleSide
   });
   const sideTable = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.66, 0.6), darkWoodMat);
-  sideTable.position.set(-3.75, 0.33, 1.45);
+  sideTable.position.set(-3.75, 0.33, 2.0);
   const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.22, 0.26, 14, 1, true), lampShadeMat);
-  lampShade.position.set(-3.75, 1.02, 1.45);
+  lampShade.position.set(-3.75, 1.02, 2.0);
   roomGroup.add(sideTable, lampShade);
 
   // =========================================================================
-  // COZY 3D PILLOW CASTLE / BLANKET FORT (framing prone camera at y = 0.58m)
+  // AUTHENTIC 3D PILLOW CASTLE / BLANKET FORT (pulled back to z = 2.95..4.55)
+  // Stackable beveled rectangular cushions (RoundedBoxGeometry) + draped sagging blanket roof
   // =========================================================================
   const fortGroup = new THREE.Group();
   fortGroup.name = 'PillowCastle';
 
+  const plaidMaps = createFabricMaps('plaid');
+  const creamMaps = createFabricMaps('quilt_cream');
+  const pineMaps = createFabricMaps('flannel_pine');
+
   const blanketMat = new THREE.MeshStandardMaterial({
-    map: createQuiltTexture('#4a2c2b', 'rgba(220, 196, 162, 0.22)'),
-    roughness: 0.94,
+    map: plaidMaps.map,
+    bumpMap: plaidMaps.bumpMap,
+    bumpScale: 0.018,
+    roughness: 0.92,
     side: THREE.DoubleSide
   });
-  const pillowWarmMat = new THREE.MeshStandardMaterial({
-    map: createQuiltTexture('#6a5b4e', 'rgba(40, 32, 26, 0.22)'),
+  const creamCushionMat = new THREE.MeshStandardMaterial({
+    map: creamMaps.map,
+    bumpMap: creamMaps.bumpMap,
+    bumpScale: 0.022,
+    roughness: 0.9
+  });
+  const pineCushionMat = new THREE.MeshStandardMaterial({
+    map: pineMaps.map,
+    bumpMap: pineMaps.bumpMap,
+    bumpScale: 0.018,
     roughness: 0.92
   });
-  const pillowPlaidMat = new THREE.MeshStandardMaterial({
-    map: createQuiltTexture('#36493e', 'rgba(148, 52, 46, 0.28)'),
-    roughness: 0.92
-  });
 
-  // Floor blanket mattress beneath the prone player
-  const matress = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.08, 1.85), blanketMat);
-  matress.position.set(0, 0.04, 2.28);
-  matress.receiveShadow = true;
-  fortGroup.add(matress);
+  // Floor quilted mattress pad
+  const floorMatPad = createSoftCushionMesh(2.7, 0.12, 1.9, blanketMat, 0.3);
+  floorMatPad.position.set(0, 0.06, 3.82);
+  fortGroup.add(floorMatPad);
 
-  // Helper for plump rounded 3D quilted pillows
-  const makePillow = (sx, sy, sz, mat) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 10), mat);
-    m.scale.set(sx, sy, sz);
-    m.receiveShadow = true;
-    return m;
-  };
+  // Lower front cushion parapet & armrests tucked neatly BELOW the sniper barrel (y = 0.22, z = 2.96)
+  const frontArmL = createSoftCushionMesh(0.88, 0.24, 0.42, creamCushionMat, 1.1);
+  frontArmL.position.set(-0.56, 0.19, 2.96);
+  frontArmL.rotation.set(0.06, 0.12, 0.02);
 
-  // Front low pillow parapet lip (peeking over it at y=0.58!)
-  const frontLipL = makePillow(0.75, 0.24, 0.34, pillowWarmMat);
-  frontLipL.position.set(-0.36, 0.16, 1.54);
-  frontLipL.rotation.y = 0.14;
-  const frontLipR = makePillow(0.75, 0.24, 0.34, pillowPlaidMat);
-  frontLipR.position.set(0.38, 0.16, 1.54);
-  frontLipR.rotation.y = -0.14;
-  fortGroup.add(frontLipL, frontLipR);
+  const frontArmR = createSoftCushionMesh(0.88, 0.24, 0.42, pineCushionMat, 2.3);
+  frontArmR.position.set(0.56, 0.19, 2.96);
+  frontArmR.rotation.set(0.06, -0.12, -0.02);
 
-  // Left & right stacked pillow fort walls (framing left & right outer margins of prone camera)
-  const leftWallP1 = makePillow(0.45, 0.44, 0.85, pillowPlaidMat);
-  leftWallP1.position.set(-0.98, 0.36, 2.02);
-  leftWallP1.rotation.z = -0.22;
-  const leftWallP2 = makePillow(0.42, 0.48, 0.78, pillowWarmMat);
-  leftWallP2.position.set(-0.92, 0.78, 2.15);
-  leftWallP2.rotation.z = 0.18;
+  // Low center cushion dip so sniper barrel extends cleanly forward over the parapet
+  const frontDip = createSoftCushionMesh(0.54, 0.17, 0.38, blanketMat, 3.4);
+  frontDip.position.set(0, 0.14, 2.98);
+  fortGroup.add(frontArmL, frontArmR, frontDip);
 
-  const rightWallP1 = makePillow(0.45, 0.44, 0.85, pillowWarmMat);
-  rightWallP1.position.set(0.98, 0.36, 2.02);
-  rightWallP1.rotation.z = 0.22;
-  const rightWallP2 = makePillow(0.42, 0.48, 0.78, pillowPlaidMat);
-  rightWallP2.position.set(0.92, 0.78, 2.15);
-  rightWallP2.rotation.z = -0.18;
-  fortGroup.add(leftWallP1, leftWallP2, rightWallP1, rightWallP2);
+  // Left side fort wall: 2 stacked rectangular sofa cushions high (pulled wide to x = -1.28 for wide sightlines!)
+  const leftBase = createSoftCushionMesh(0.42, 0.46, 0.98, pineCushionMat, 4.1);
+  leftBase.position.set(-1.28, 0.28, 3.58);
+  leftBase.rotation.set(0.02, 0.16, -0.08);
+  const leftTop = createSoftCushionMesh(0.40, 0.44, 0.92, creamCushionMat, 5.2);
+  leftTop.position.set(-1.24, 0.72, 3.66);
+  leftTop.rotation.set(-0.02, 0.12, 0.07);
 
-  // Draped curved blanket roof canopy overhead (frames upper edge while prone; camera rises right above it at 1:30!)
-  const canopyGeo = new THREE.CylinderGeometry(1.18, 1.18, 1.48, 16, 1, true, -Math.PI * 0.42, Math.PI * 0.84);
+  // Right side fort wall: 2 stacked rectangular sofa cushions high (x = +1.28)
+  const rightBase = createSoftCushionMesh(0.42, 0.46, 0.98, creamCushionMat, 6.3);
+  rightBase.position.set(1.28, 0.28, 3.58);
+  rightBase.rotation.set(0.02, -0.16, 0.08);
+  const rightTop = createSoftCushionMesh(0.40, 0.44, 0.92, pineCushionMat, 7.4);
+  rightTop.position.set(1.24, 0.72, 3.66);
+  rightTop.rotation.set(-0.02, -0.12, -0.07);
+
+  fortGroup.add(leftBase, leftTop, rightBase, rightTop);
+
+  // Softly draped sagging plaid blanket canopy overhang spanning top-left & top-right outer view borders
+  const canopyGeo = new THREE.PlaneGeometry(2.85, 1.55, 18, 10);
   canopyGeo.rotateX(Math.PI / 2);
+  const cPos = canopyGeo.attributes.position;
+  for (let i = 0; i < cPos.count; i++) {
+    const cx = cPos.getX(i); // -1.42 .. +1.42
+    const cz = cPos.getZ(i); // -0.77 .. +0.77
+    const nx = cx / 1.42;
+    // Arched roof sagging gently in the middle and draping down cleanly onto the side cushion stacks!
+    const archY = 1.16 - 0.34 * (nx * nx) - 0.07 * Math.cos(nx * Math.PI);
+    const foldWave = Math.sin(cz * 7.0 + cx * 2.5) * 0.018;
+    // Slight raised peek lip at front edge so top sightline stays generous
+    const frontLip = cz < -0.45 ? (-cz - 0.45) * 0.18 : 0;
+    cPos.setY(i, archY + foldWave + frontLip);
+  }
+  canopyGeo.computeVertexNormals();
   const canopy = new THREE.Mesh(canopyGeo, blanketMat);
-  canopy.position.set(0, 0.24, 2.26);
-  canopy.scale.set(1.0, 0.84, 1.0);
+  canopy.position.set(0, 0, 3.80);
   fortGroup.add(canopy);
 
-  // Tiny warm fairy-light bulbs tucked along the inside front arch of the pillow fort (flicker out at 0:04.0)
+  // Pinned tiny warm fairy-light bulbs along the inner front blanket seams (flicker out at 0:04.0!)
   const fortBulbMat = new THREE.MeshStandardMaterial({
-    color: '#ffe4a8',
+    color: '#ffe6ad',
     emissive: new THREE.Color('#ffaa44'),
     emissiveIntensity: 2.2,
     roughness: 0.3
   });
-  const fortBulbCount = 9;
+  const fortBulbCount = 11;
   const fortBulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 6, 6), fortBulbMat, fortBulbCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < fortBulbCount; i++) {
-    const u = (i / (fortBulbCount - 1)) * 2 - 1; // -1 .. +1
-    const angle = u * Math.PI * 0.36;
-    dummy.position.set(Math.sin(angle) * 1.02, 0.28 + Math.cos(angle) * 0.86, 1.58);
+    const u = (i / (fortBulbCount - 1)) * 2 - 1; // -1..+1
+    const bx = u * 1.24;
+    const by = 1.13 - 0.34 * (u * u) - 0.05 * Math.cos(u * Math.PI);
+    dummy.position.set(bx, by, 3.08);
     dummy.updateMatrix();
     fortBulbs.setMatrixAt(i, dummy.matrix);
   }
@@ -401,9 +497,7 @@ export function createRoom(scene) {
 
   roomGroup.add(fortGroup);
 
-  // =========================================================================
-  // EXTERIOR SNOWY WINTER YARD (behind twin windows AND outside right front door)
-  // =========================================================================
+  // Exterior winter yard behind windows & outside right front door
   const snowGroundMat = new THREE.MeshStandardMaterial({
     color: '#bcd4ee',
     emissive: new THREE.Color('#1c3048'),
@@ -413,19 +507,17 @@ export function createRoom(scene) {
   const snowGroundBack = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), snowGroundMat);
   snowGroundBack.rotation.x = -Math.PI / 2;
   snowGroundBack.position.set(0, -0.04, backZ - 7);
-  roomGroup.add(snowGroundBack);
-
-  const snowGroundRight = new THREE.Mesh(new THREE.PlaneGeometry(14, 16), snowGroundMat);
+  const snowGroundRight = new THREE.Mesh(new THREE.PlaneGeometry(14, 18), snowGroundMat);
   snowGroundRight.rotation.x = -Math.PI / 2;
-  snowGroundRight.position.set(rightX + 7, -0.04, -1.0);
-  roomGroup.add(snowGroundRight);
+  snowGroundRight.position.set(rightX + 7, -0.04, 0.5);
+  roomGroup.add(snowGroundBack, snowGroundRight);
 
   const skyBackdropMat = new THREE.MeshBasicMaterial({ color: '#16263a' });
   const skyBack = new THREE.Mesh(new THREE.PlaneGeometry(26, 11), skyBackdropMat);
   skyBack.position.set(0, 4.2, backZ - 11);
-  const skyRight = new THREE.Mesh(new THREE.PlaneGeometry(18, 11), skyBackdropMat);
+  const skyRight = new THREE.Mesh(new THREE.PlaneGeometry(20, 11), skyBackdropMat);
   skyRight.rotation.y = -Math.PI / 2;
-  skyRight.position.set(rightX + 9.5, 4.2, -1.0);
+  skyRight.position.set(rightX + 9.5, 4.2, 0.5);
   roomGroup.add(skyBack, skyRight);
 
   scene.add(roomGroup);

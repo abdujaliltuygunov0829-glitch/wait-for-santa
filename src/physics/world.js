@@ -55,16 +55,16 @@ export function createPhysicsWorld(scene) {
     return body;
   }
 
-  // Static Room Colliders: floor, 4 walls (door wall leaves opening on right), fireplace mantel, tree trunk, pillow-fort lip
-  addStaticBox(5.5, 0.2, 5.0, 0, -0.2, 0.1);         // Hardwood floor
-  addStaticBox(0.2, 1.8, 4.0, -4.6, 1.7, 0.1);       // Left wall
+  // Static Room Colliders (rear +Z wall extended to z=+5.1, pillow fort pulled back ~1.45m)
+  addStaticBox(5.5, 0.2, 5.8, 0, -0.2, 0.85);        // Hardwood floor
+  addStaticBox(0.2, 1.8, 4.6, -4.6, 1.7, 0.85);      // Left wall
   addStaticBox(4.8, 1.8, 0.2, 0, 1.7, -3.6);         // Back wall
-  addStaticBox(4.8, 1.8, 0.2, 0, 1.7, 3.8);          // Behind-fort wall
-  addStaticBox(0.2, 1.8, 1.0, 4.6, 1.7, -2.65);      // Right wall (back of door)
-  addStaticBox(0.2, 1.8, 2.2, 4.6, 1.7, 1.65);       // Right wall (front of door)
+  addStaticBox(4.8, 1.8, 0.2, 0, 1.7, 5.3);          // Extended behind-fort rear wall
+  addStaticBox(0.2, 1.8, 1.0, 4.6, 1.7, -2.65);      // Right wall (north of door)
+  addStaticBox(0.2, 1.8, 2.9, 4.6, 1.7, 2.45);       // Right wall (south of door)
   addStaticBox(0.65, 0.78, 1.15, -3.9, 0.78, -1.1);  // Fireplace & mantel collider
   addStaticBox(0.24, 1.4, 0.24, 0, 1.4, -2.35);      // Christmas tree trunk collider
-  addStaticBox(1.15, 0.22, 0.22, 0, 0.22, 1.52);     // Pillow-fort front parapet lip
+  addStaticBox(1.35, 0.20, 0.24, 0, 0.20, 2.96);     // Pulled-back pillow-fort front cushion parapet
 
   // Register a dynamic rigid body synced to a Three.js Object3D
   function registerDynamic(mesh, body, opts = {}) {
