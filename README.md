@@ -9,12 +9,14 @@ Survive 90 seconds in the dark living room. Listen carefully to the creaks, watc
 ## Controls
 
 - **Desktop (PC):**
-  - Move mouse / drag to look around the room (Pointer Lock with automatic cursor-parallax & drag fallback)
+  - Move mouse / drag to look across the full room (Pointer Lock with `Esc`-safe cursor-parallax & drag fallback)
   - **Left Click** — Fire snowball blaster
   - **R** — Manual pump-action reload (also reloads automatically when empty)
-- **Mobile / Touch:**
-  - **1-finger drag** — Pan across the room
-  - **Tap** (or corner **FIRE** button) — Fire snowball blaster
+- **Mobile / Touch (Dual-Thumb Multi-Touch):**
+  - **Bottom-left Virtual Joystick** — Smooth continuous pan/aim (simultaneous with shooting)
+  - **Bottom-right `FIRE` button** — Instant zero-lag snowball shot
+  - **Bottom-right `R` button** — Manual pump-action reload
+  - *(Direct screen drag & quick tap are also supported)*
 
 ## Local Development
 

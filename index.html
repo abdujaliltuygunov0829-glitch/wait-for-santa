@@ -18,7 +18,7 @@
     <!-- Radial Horror Vignette -->
     <div id="vignette" aria-hidden="true"></div>
 
-    <!-- Crisp 6px Centered Reticle Dot (only visible during active play) -->
+    <!-- Crisp 7px Centered Reticle Dot (only visible during active play) -->
     <div id="reticle" class="hidden" aria-hidden="true"></div>
 
     <!-- Crisp White-Cyan X Hitmarker (180ms on confirmed hit) -->
@@ -29,7 +29,16 @@
       <span class="hm-arm hm-br"></span>
     </div>
 
-    <!-- 5 Discreet Frosted Diegetic Ammo Dots (bottom-right near gun, zero text) -->
+    <!-- Subtle Muted-Speaker Recovery Pill (shown only if AudioContext isn't running yet in strict WebViews) -->
+    <button id="audio-unlock-btn" class="hidden" type="button" aria-label="Enable Audio">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <line x1="23" y1="9" x2="17" y2="15"></line>
+        <line x1="17" y1="9" x2="23" y2="15"></line>
+      </svg>
+    </button>
+
+    <!-- 5 Discreet Stacked Snowball Chamber Indicators (bottom-right near blaster, zero text) -->
     <div id="ammo-dots" class="hidden" aria-hidden="true">
       <span class="ammo-dot"></span>
       <span class="ammo-dot"></span>
@@ -38,8 +47,20 @@
       <span class="ammo-dot"></span>
     </div>
 
-    <!-- Compact Translucent Mobile FIRE Thumb Button (touch devices only) -->
-    <button id="mobile-fire-btn" class="hidden" type="button" aria-label="Fire">FIRE</button>
+    <!-- Multi-Touch Dual-Thumb Mobile Controls (shown ONLY on touch devices during gameplay) -->
+    <div id="touch-controls" class="hidden" aria-hidden="true">
+      <!-- Bottom-left Virtual Joystick -->
+      <div id="mobile-joystick">
+        <div id="joystick-ring"></div>
+        <div id="joystick-thumb"></div>
+      </div>
+
+      <!-- Bottom-right Combat Cluster (FIRE + R reload) -->
+      <div id="mobile-combat">
+        <button id="mobile-reload-btn" type="button" aria-label="Reload">R</button>
+        <button id="mobile-fire-btn" type="button" aria-label="Fire">FIRE</button>
+      </div>
+    </div>
 
     <!-- Minimal Start Screen -->
     <div id="start-screen" class="overlay-screen">

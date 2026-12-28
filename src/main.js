@@ -28,7 +28,7 @@ const tParam = parseFloat(urlParams.get('t'));
 const urlStartTime = Number.isFinite(tParam) ? Math.max(0, Math.min(89.5, tParam)) : 0;
 
 // =========================================================================
-// WALL-CLOCK TIMELINE STATE
+// WALL-CLOCK TIMELINE STATE (Single clean RAF loop, zero duplicate loops)
 // =========================================================================
 let gameState = 'start'; // 'start' | 'playing' | 'climax' | 'ended'
 let assetsReady = false;
@@ -48,6 +48,10 @@ const audio = createAudioEngine();
 
 const camera = createCamera(canvas, vignetteEl, {
   onFire: handlePlayerFire,
+  onReload: handleManualReload,
+  onUserGesture: () => {
+    audio.unlock();
+  },
   onClickDebug: (normPt) => {
     if (sceneApi.isDebug()) {
       console.log(`[debug coord] x: ${normPt.x.toFixed(3)}, y: ${normPt.y.toFixed(3)}`);
@@ -84,7 +88,6 @@ const thief = createThief(sceneApi, {
 
 const climax = createClimax({
   onDoorSmash: () => {
-    // Kill clock_tick and ALL ambience IMMEDIATELY at 1:30.0 door smash!
     audio.playDoorSmashAndKillClock();
   },
   onAxeImpact: () => {
@@ -107,7 +110,7 @@ const climax = createClimax({
 
 const overlay = createOverlay(startGame, replayGame);
 
-// Preload ALL room plates, sprites, ending images, and 14 SFX clips before ENTER becomes clickable
+// Preload all room plates, sprites, ending plates, and 14 SFX ArrayBuffers before ENTER unlocks
 Promise.all([
   sceneApi.preloadPromise,
   gun.preloadPromise,
@@ -120,17 +123,38 @@ Promise.all([
 });
 
 // =========================================================================
-// SHOOTING (Zero range/distance cap — registers cleanly across full 0%..100%)
+// SHOOTING, INPUT BUFFERING & REACTIVE WORLD IMPACTS
 // =========================================================================
+function handleManualReload() {
+  if (gameState !== 'playing') return;
+  gun.triggerReload(() => audio.playGunPump());
+}
+
 function handlePlayerFire(screenX, screenY, aimNorm) {
   if (gameState !== 'playing') return;
-  if (!gun.canFire()) return;
 
+  if (!gun.canFire()) {
+    gun.queueFireBuffer(performance.now());
+    return;
+  }
+
+  // Register generous instant hit confirmation on the thief so fast shots never feel robbed
   const isHit = thief.isShootable() ? thief.tryHit(aimNorm.x, aimNorm.y) : false;
 
-  const fired = gun.fire(screenX, screenY, isHit, () => {
-    audio.playGunPump();
-  });
+  const fired = gun.fire(
+    screenX,
+    screenY,
+    aimNorm,
+    isHit,
+    () => audio.playGunPump(),
+    (landedNorm, wasThiefHit) => {
+      // Trigger persistent surface reaction when flying snowball reaches the room geometry
+      if (!wasThiefHit) {
+        const res = sceneApi.registerSurfaceHit(landedNorm.x, landedNorm.y);
+        audio.playSurfaceImpact(res.surface, res.pan);
+      }
+    }
+  );
   if (!fired) return;
 
   overlay.pulseReticleFire();
@@ -156,6 +180,7 @@ function setWallClockTo(targetSec) {
 
 function startGame() {
   if (!assetsReady) return;
+  // Synchronous iOS/Android audio unlock BEFORE any async work
   audio.unlock();
   overlay.hideStart();
   overlay.hideEnding();
@@ -239,27 +264,27 @@ window.addEventListener('keydown', (e) => {
     const on = sceneApi.toggleDebug();
     console.log(`[wait-for-santa] Calibration overlay: ${on ? 'ON' : 'OFF'}`);
   } else if ((e.key === 'r' || e.key === 'R') && gameState === 'playing') {
-    gun.triggerReload(() => audio.playGunPump());
+    handleManualReload();
   }
 });
 
 window.addEventListener('resize', resizeCanvas);
 
 // =========================================================================
-// MAIN RENDER & WALL-CLOCK LOOP
+// SINGLE FIXED-CLAMPED MAIN RENDER & WALL-CLOCK LOOP
 // =========================================================================
 let lastFrameMs = performance.now();
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
 
+  // Clean fixed-timestep clamp so tab switches or frame hiccups never cause jumps
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
   const elapsedSec = nowMs / 1000;
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
 
-  // Unified live-canvas climax (stays locked on canvas through pure black & end card)
   if (gameState === 'climax' || (gameState === 'ended' && climax.isActive())) {
     climax.updateAndRender(ctx, nowMs, viewW, viewH, camera, sceneApi, vignetteEl);
     return;
@@ -317,17 +342,20 @@ function frame(nowMs) {
 
   if (gameState === 'playing') {
     gun.update(dt);
+    // Execute buffered fire input seamlessly the instant reload/cooldown finishes
+    if (gun.consumeBufferedFire(nowMs)) {
+      handlePlayerFire(viewW * 0.5, viewH * 0.5, camState.reticleNorm);
+    }
     overlay.setReticleReloading(gun.isReloading());
     overlay.setReticleOnTarget(thief.isAimOverTarget(camState.reticleNorm.x, camState.reticleNorm.y));
     audio.update(dt, gameTime, phaseInfo);
   }
 
-  // Composite 2.5D layers back-to-front
   ctx.clearRect(0, 0, viewW, viewH);
   sceneApi.renderBackground(ctx, camState.plateRect, elapsedSec, gameTime, phaseInfo);
   thief.render(ctx, camState.plateRect, sceneApi.isDebug());
   sceneApi.renderAtmosphereForeground(ctx, camState.plateRect, elapsedSec, phaseInfo);
-  gun.renderFrostBursts(ctx);
+  gun.renderProjectilesAndBursts(ctx);
 
   if (gameState === 'playing') {
     gun.renderGun(ctx, viewW, viewH, elapsedSec, camState.swayX, camState.swayY, camState.panX, isAct1);

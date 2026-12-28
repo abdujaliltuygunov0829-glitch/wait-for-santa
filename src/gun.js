@@ -1,5 +1,7 @@
-// First-person Snowball Blaster (toy_gun_fp.png) & Frost Impact Burst (frost_burst.png) (v4)
-// Strictly preserves PNG alpha, zero range cap, subtle horizontal barrel aim-follow, no heavy ctx.filter repaints.
+// First-person Snowball Blaster (Phase 1 Tactile & Projectile Hardened)
+// - Visible flying packed-snowball projectile from exact barrel nozzle to reticle (~135ms arc + flake trail)
+// - Triggers frost_burst.png + reactive surface impact at arrival
+// - Animated 5-snowball chamber indicators + 1.2s pump-dip/slide reload + fire input buffering
 
 export function checkSpriteAlpha(img, filename) {
   try {
@@ -51,7 +53,6 @@ export function createGun() {
 
   const ammoDotsContainer = document.getElementById('ammo-dots');
   const ammoDotEls = ammoDotsContainer ? Array.from(ammoDotsContainer.querySelectorAll('.ammo-dot')) : [];
-  const mobileFireBtn = document.getElementById('mobile-fire-btn');
 
   const MAX_AMMO = 5;
   const RELOAD_DURATION = 1.2;
@@ -59,28 +60,54 @@ export function createGun() {
   let reloading = false;
   let reloadTimer = 0;
   let fireCooldown = 0;
+  let bufferedFireUntil = 0; // Input buffer timestamp (ms)
 
   let recoilAmt = 0;
   let muzzleGlowTimer = 0;
-  const MUZZLE_GLOW_DURATION = 0.08;
+  const MUZZLE_GLOW_DURATION = 0.085;
 
+  // Track exact rendered barrel nozzle coordinate in CSS pixels
+  const lastNozzlePos = { x: window.innerWidth * 0.65, y: window.innerHeight * 0.72 };
+
+  // Active flying snowball projectiles & powdery trail flakes
+  const projectiles = [];
+  const trailFlakes = [];
   const frostBursts = [];
 
-  function syncAmmoDots() {
+  function syncAmmoDots(kickedIdx = -1) {
     if (!ammoDotsContainer) return;
     ammoDotEls.forEach((el, idx) => {
       el.classList.toggle('spent', idx >= ammo);
+      if (idx === kickedIdx) {
+        el.classList.add('kicked');
+        setTimeout(() => el.classList.remove('kicked'), 140);
+      }
     });
     ammoDotsContainer.classList.toggle('empty', ammo === 0 || reloading);
   }
 
   function setHudVisible(visible) {
     if (ammoDotsContainer) ammoDotsContainer.classList.toggle('hidden', !visible);
-    if (mobileFireBtn) mobileFireBtn.classList.toggle('hidden', !visible);
   }
 
   function canFire() {
     return !reloading && fireCooldown <= 0 && ammo > 0;
+  }
+
+  function queueFireBuffer(nowMs) {
+    // Buffer fire input if pressed slightly before reload/cooldown completes
+    if ((reloading && reloadTimer <= 0.30) || (fireCooldown > 0 && ammo > 0)) {
+      bufferedFireUntil = nowMs + 320;
+    }
+  }
+
+  function consumeBufferedFire(nowMs) {
+    if (bufferedFireUntil > 0 && nowMs <= bufferedFireUntil && canFire()) {
+      bufferedFireUntil = 0;
+      return true;
+    }
+    if (nowMs > bufferedFireUntil) bufferedFireUntil = 0;
+    return false;
   }
 
   function triggerReload(onReloadStart) {
@@ -92,24 +119,33 @@ export function createGun() {
     return true;
   }
 
-  // Zero range cap: frost burst spawns right at exact reticle/aim coordinates anywhere in viewport
-  function fire(impactScreenX, impactScreenY, isHit, onAutoReloadStart) {
+  // Launches a visible glowing packed-snowball projectile from nozzle to exact reticle target (~135ms)
+  function fire(impactScreenX, impactScreenY, targetNorm, isHit, onAutoReloadStart, onArrive) {
     if (!canFire()) return false;
+    const kickedIdx = ammo - 1;
     ammo -= 1;
     fireCooldown = 0.20;
     recoilAmt = 1.0;
     muzzleGlowTimer = MUZZLE_GLOW_DURATION;
 
-    frostBursts.push({
-      x: impactScreenX,
-      y: impactScreenY,
-      life: 0,
-      maxLife: 0.24,
-      baseSize: isHit ? 142 : 114,
-      rot: Math.random() * Math.PI * 2
+    const startX = lastNozzlePos.x;
+    const startY = lastNozzlePos.y;
+    const dist = Math.hypot(impactScreenX - startX, impactScreenY - startY);
+    const duration = Math.max(0.115, Math.min(0.16, 0.11 + (dist / 1600) * 0.05));
+
+    projectiles.push({
+      sx: startX,
+      sy: startY,
+      tx: impactScreenX,
+      ty: impactScreenY,
+      targetNorm: { x: targetNorm.x, y: targetNorm.y },
+      isHit,
+      t: 0,
+      duration,
+      onArrive
     });
 
-    syncAmmoDots();
+    syncAmmoDots(kickedIdx);
 
     if (ammo === 0) {
       reloading = true;
@@ -118,6 +154,17 @@ export function createGun() {
       if (onAutoReloadStart) onAutoReloadStart();
     }
     return true;
+  }
+
+  function spawnFrostBurst(x, y, isHit) {
+    frostBursts.push({
+      x,
+      y,
+      life: 0,
+      maxLife: 0.24,
+      baseSize: isHit ? 148 : 112,
+      rot: Math.random() * Math.PI * 2
+    });
   }
 
   function update(dt) {
@@ -134,6 +181,46 @@ export function createGun() {
       }
     }
 
+    // Update flying snowballs & emit powdery flake trail
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      p.t += dt / p.duration;
+      const u = Math.min(1, p.t);
+      const cx = p.sx + (p.tx - p.sx) * u;
+      const arc = Math.sin(u * Math.PI) * 34; // slight upward parabolic arc
+      const cy = p.sy + (p.ty - p.sy) * u - arc;
+
+      // Powdery flake trail
+      for (let f = 0; f < 2; f++) {
+        trailFlakes.push({
+          x: cx + (Math.random() - 0.5) * 6,
+          y: cy + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.5) * 28,
+          vy: 14 + Math.random() * 24,
+          r: 1.4 + Math.random() * 2.0,
+          life: 0,
+          maxLife: 0.18 + Math.random() * 0.14
+        });
+      }
+
+      if (p.t >= 1) {
+        spawnFrostBurst(p.tx, p.ty, p.isHit);
+        if (p.onArrive) p.onArrive(p.targetNorm, p.isHit);
+        projectiles.splice(i, 1);
+      }
+    }
+
+    for (let i = trailFlakes.length - 1; i >= 0; i--) {
+      const f = trailFlakes[i];
+      f.life += dt;
+      if (f.life >= f.maxLife) {
+        trailFlakes.splice(i, 1);
+      } else {
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+      }
+    }
+
     for (let i = frostBursts.length - 1; i >= 0; i--) {
       frostBursts[i].life += dt;
       if (frostBursts[i].life >= frostBursts[i].maxLife) {
@@ -142,28 +229,74 @@ export function createGun() {
     }
   }
 
-  function renderFrostBursts(ctx) {
-    if (!frostReady || frostBursts.length === 0) return;
-    for (let i = 0; i < frostBursts.length; i++) {
-      const b = frostBursts[i];
-      const u = b.life / b.maxLife;
-      const scale = 0.65 + u * 0.62;
-      const alpha = u < 0.25 ? 0.95 : Math.max(0, 1 - (u - 0.25) / 0.75);
-      const size = b.baseSize * scale;
-
+  function renderProjectilesAndBursts(ctx) {
+    // 1. Powdery snowball trail flakes
+    if (trailFlakes.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(b.x, b.y);
-      ctx.rotate(b.rot + u * 0.22);
-      ctx.drawImage(frostImg, -size * 0.5, -size * 0.5, size, size);
+      for (let i = 0; i < trailFlakes.length; i++) {
+        const f = trailFlakes[i];
+        const a = Math.max(0, 1 - f.life / f.maxLife) * 0.72;
+        ctx.fillStyle = `rgba(220, 244, 255, ${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
+    }
+
+    // 2. Flying glowing packed-snowball projectiles (depth shrink for perspective)
+    if (projectiles.length > 0) {
+      ctx.save();
+      for (let i = 0; i < projectiles.length; i++) {
+        const p = projectiles[i];
+        const u = Math.min(1, p.t);
+        const cx = p.sx + (p.tx - p.sx) * u;
+        const arc = Math.sin(u * Math.PI) * 34;
+        const cy = p.sy + (p.ty - p.sy) * u - arc;
+        const r = 11.5 - u * 6.2; // shrinks as it travels deeper into room
+
+        // Subtle icy outer halo
+        const halo = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r * 2.1);
+        halo.addColorStop(0, 'rgba(240, 252, 255, 0.96)');
+        halo.addColorStop(0.5, 'rgba(170, 224, 255, 0.52)');
+        halo.addColorStop(1, 'rgba(130, 200, 255, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp packed snow core
+        ctx.fillStyle = '#f2faff';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 3. Frost impact bursts at arrival
+    if (frostReady && frostBursts.length > 0) {
+      for (let i = 0; i < frostBursts.length; i++) {
+        const b = frostBursts[i];
+        const u = b.life / b.maxLife;
+        const scale = 0.65 + u * 0.62;
+        const alpha = u < 0.25 ? 0.95 : Math.max(0, 1 - (u - 0.25) / 0.75);
+        const size = b.baseSize * scale;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.rot + u * 0.22);
+        ctx.drawImage(frostImg, -size * 0.5, -size * 0.5, size, size);
+        ctx.restore();
+      }
     }
   }
 
   function renderGun(ctx, viewW, viewH, elapsed, swayX, swayY, panX, isAct1) {
     if (!gunReady) return;
 
-    const gunW = Math.min(viewW * 0.50, Math.max(280, viewH * 0.62));
+    const gunW = Math.min(viewW * 0.50, Math.max(270, viewH * 0.60));
     const gunH = gunW * (gunImg.naturalHeight / Math.max(1, gunImg.naturalWidth));
 
     const breathX = Math.sin(elapsed * 1.55) * 4;
@@ -174,35 +307,37 @@ export function createGun() {
     let pumpKick = 0;
     if (reloading) {
       const p = 1 - Math.max(0, reloadTimer) / RELOAD_DURATION;
-      reloadDrop = Math.sin(p * Math.PI) * (gunH * 0.17);
-      reloadTilt = Math.sin(p * Math.PI) * 0.08;
+      reloadDrop = Math.sin(p * Math.PI) * (gunH * 0.19);
+      reloadTilt = Math.sin(p * Math.PI) * 0.095;
       const jerk1 = Math.exp(-Math.pow((p - 0.34) / 0.07, 2));
       const jerk2 = Math.exp(-Math.pow((p - 0.66) / 0.07, 2));
-      pumpKick = (jerk1 - jerk2 * 0.85) * 18;
+      pumpKick = (jerk1 - jerk2 * 0.85) * 20;
     }
 
-    const recoilX = recoilAmt * 20;
-    const recoilY = recoilAmt * 17;
-    const recoilRot = recoilAmt * 0.062;
+    const recoilX = recoilAmt * 22;
+    const recoilY = recoilAmt * 18;
+    const recoilRot = recoilAmt * 0.068;
 
-    // Subtle horizontal aim follow & tilt when aiming left vs right so barrel aligns naturally with reticle
     const aimShiftX = panX * 26;
     const aimTilt = panX * 0.045;
 
     const baseX = viewW - gunW * 0.88 + breathX - swayX * 1.3 + aimShiftX + recoilX + pumpKick;
     const baseY = viewH - gunH * 0.86 + breathY - swayY * 1.0 + recoilY + reloadDrop;
 
+    // Cache exact red-orange nozzle tip world screen coordinates for flying snowball launches
+    lastNozzlePos.x = baseX + gunW * 0.285;
+    lastNozzlePos.y = baseY + gunH * 0.395;
+
     ctx.save();
     ctx.translate(baseX + gunW * 0.65, baseY + gunH * 0.75);
     ctx.rotate(recoilRot + reloadTilt + aimTilt);
     ctx.translate(-(baseX + gunW * 0.65), -(baseY + gunH * 0.75));
 
-    // Fast GPU-friendly compositing (no expensive per-frame CSS/canvas filter repaints)
-    ctx.globalAlpha = isAct1 ? 0.98 : 0.82;
+    ctx.globalAlpha = isAct1 ? 0.98 : 0.84;
     ctx.drawImage(gunImg, baseX, baseY, gunW, gunH);
     ctx.globalAlpha = 1;
 
-    // Tight ~80ms cyan-white radial muzzle glow right at red-orange nozzle tip
+    // Tight ~85ms cyan-white radial muzzle glow right at red-orange nozzle tip
     if (muzzleGlowTimer > 0) {
       const f = muzzleGlowTimer / MUZZLE_GLOW_DURATION;
       const nozX = baseX + gunW * 0.285;
@@ -227,8 +362,11 @@ export function createGun() {
     reloading = false;
     reloadTimer = 0;
     fireCooldown = 0;
+    bufferedFireUntil = 0;
     recoilAmt = 0;
     muzzleGlowTimer = 0;
+    projectiles.length = 0;
+    trailFlakes.length = 0;
     frostBursts.length = 0;
     syncAmmoDots();
   }
@@ -236,12 +374,14 @@ export function createGun() {
   return {
     preloadPromise,
     canFire,
+    queueFireBuffer,
+    consumeBufferedFire,
     fire,
     triggerReload,
     isReloading: () => reloading,
     setHudVisible,
     update,
-    renderFrostBursts,
+    renderProjectilesAndBursts,
     renderGun,
     reset
   };

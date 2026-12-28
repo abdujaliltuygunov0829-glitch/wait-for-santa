@@ -1,6 +1,8 @@
-// The Chimney Thief — 2.5D Photorealistic Sprite AI (v4)
-// Balanced spawns across all 4 angles, feet strictly grounded on floor plane Y (0.80 - 0.84),
-// fair ~1.4s telegraph + ~2.6-3.2s approach window, 2.4s Snow Globe grab, zero range cap.
+// The Chimney Thief — Lively Procedural-Motion Predator AI (Phase 1 Hardened)
+// - Multi-axis scurry gait: rhythmic vertical hop/bob, directional lean, speed-synced squash/stretch
+// - Idle breathing & anticipation micro-jitter shiver right before lunging/grabbing
+// - Dynamic hop-reactive ground contact shadow + drifting foot/sack ash & dust trail
+// - Directional knockback impulse + tilted tumble spin + cold impact flash rim on hit
 
 import { LANDMARKS } from './scene.js';
 import { checkSpriteAlpha } from './gun.js';
@@ -36,29 +38,32 @@ export function createThief(sceneApi, callbacks = {}) {
   let state = 'dormant';
   let timer = 0;
 
-  // Foot anchor in normalized plate coordinates (strictly on floor plane Y: 0.80..0.84)
   let x = 0.21;
-  let y = 0.82;
+  let y = 0.83;
   let facingRight = true;
   let scaleFactor = 0.34;
-  let attackType = 'gift'; // 'gift' | 'globe'
+  let attackType = 'gift';
   let targetGiftIdx = -1;
   let waypoint = null;
   let targetX = 0.5;
   let targetY = 0.82;
   let speed = 0.12;
   let recoilDirX = -1;
+  let recoilSpin = 0;
+  let hitRimTimer = 0;
+
   let stridePhase = 0;
+  let breathPhase = 0;
+  let dustEmitTimer = 0;
   let spawnX = 0.21;
-  let spawnY = 0.82;
+  let spawnY = 0.83;
   let lastSpawnIdx = -1;
 
-  // 4 balanced floor-grounded spawn angles (door-right lowered +6% so bare feet sit firmly on oak floorboards)
   const SPAWN_POINTS = [
-    { name: 'fireplace', x: 0.21, y: 0.83, pan: -0.88 },       // Left fireplace hearth floor
-    { name: 'tree_left', x: 0.34, y: 0.81, pan: -0.46 },       // Center-left tree flank
-    { name: 'win_right', x: 0.66, y: 0.81, pan: 0.48 },        // Center-right window edge
-    { name: 'door_right', x: 0.80, y: 0.89, pan: 0.88 }        // Right front-door oak floorboards
+    { name: 'fireplace', x: 0.21, y: 0.83, pan: -0.88 },
+    { name: 'tree_left', x: 0.34, y: 0.81, pan: -0.46 },
+    { name: 'win_right', x: 0.66, y: 0.81, pan: 0.48 },
+    { name: 'door_right', x: 0.80, y: 0.89, pan: 0.88 }
   ];
 
   function getPanFromNormX(nx) {
@@ -66,7 +71,6 @@ export function createThief(sceneApi, callbacks = {}) {
   }
 
   function pickBalancedSpawn() {
-    // Non-repeating shuffled pick across all 4 spawn angles
     const candidates = [];
     for (let i = 0; i < SPAWN_POINTS.length; i++) {
       if (i !== lastSpawnIdx) candidates.push(i);
@@ -103,7 +107,7 @@ export function createThief(sceneApi, callbacks = {}) {
       attackType = 'globe';
       targetGiftIdx = -1;
       targetX = LANDMARKS.snowGlobe.x + (spawnX < 0.5 ? -0.035 : 0.035);
-      targetY = 0.82; // grounded on floor below Snow Globe
+      targetY = 0.82;
       waypoint = null;
       totalPathDist = Math.max(0.18, Math.hypot(targetX - spawnX, targetY - spawnY));
     } else {
@@ -111,7 +115,6 @@ export function createThief(sceneApi, callbacks = {}) {
       targetGiftIdx = remainingGifts[Math.floor(Math.random() * remainingGifts.length)];
       const g = LANDMARKS.gifts[targetGiftIdx];
       targetX = g.x + g.w * 0.5;
-      // Ground feet cleanly on the floor plane right at the gift base (0.80 - 0.84)
       targetY = Math.max(0.80, Math.min(0.84, g.y + g.h * 0.95));
 
       if (isPhase2) {
@@ -125,14 +128,13 @@ export function createThief(sceneApi, callbacks = {}) {
       }
     }
 
-    // Fair ~2.6 - 3.2s visible approach window before a gift can be stolen!
     const approachSeconds = isPhase3 ? 2.4 : isPhase2 ? 2.65 : 3.05;
     speed = totalPathDist / approachSeconds;
 
     state = 'telegraph';
-    timer = 1.4; // Fair ~1.4s stereo floor_creak + localized dust telegraph
+    timer = 1.4;
 
-    sceneApi.spawnSootPuff(spawnX, spawnY - 0.06, 12, 0.04);
+    sceneApi.spawnSootPuff(spawnX, spawnY - 0.06, 10, 0.04);
     if (callbacks.onTelegraph) {
       callbacks.onTelegraph(sp.pan);
     }
@@ -144,15 +146,14 @@ export function createThief(sceneApi, callbacks = {}) {
     y = spawnY;
     facingRight = (waypoint ? waypoint.x : targetX) >= x;
     scaleFactor = computeDepthScale(y, false);
+    stridePhase = 0;
   }
 
-  // Smaller when further back behind gifts (~0.31), larger when foreground/lunging (~0.42)
   function computeDepthScale(footY, isLunging) {
-    const depthU = Math.max(0, Math.min(1, (footY - 0.79) / 0.06));
-    return (isLunging ? 0.37 : 0.31) + depthU * 0.06;
+    const depthU = Math.max(0, Math.min(1, (footY - 0.79) / 0.08));
+    return (isLunging ? 0.37 : 0.31) + depthU * 0.065;
   }
 
-  // Generous 1.4x visual width hitbox in normalized plate coordinates — zero range/distance cap!
   function getHitboxNorm() {
     const spriteH = scaleFactor;
     const spriteW = spriteH * 0.72;
@@ -180,11 +181,12 @@ export function createThief(sceneApi, callbacks = {}) {
     if (!isAimOverTarget(aimNormX, aimNormY)) return false;
 
     state = 'recoiling';
-    timer = 0.32;
+    timer = 0.36;
     recoilDirX = aimNormX <= x ? 1 : -1;
+    recoilSpin = 0;
+    hitRimTimer = 0.16;
     sceneApi.setGlobeThreatPulse(0);
-    // Crisp scattering ash/snow flecks (no dark circular soot oval behind him!)
-    sceneApi.spawnHitFlecks(x, y - scaleFactor * 0.48, 9);
+    sceneApi.spawnHitFlecks(x, y - scaleFactor * 0.48, 12);
 
     if (callbacks.onHit) {
       callbacks.onHit(getPanFromNormX(x));
@@ -193,6 +195,9 @@ export function createThief(sceneApi, callbacks = {}) {
   }
 
   function update(dt, gameTime, isPlayingAct2) {
+    breathPhase += dt * 4.2;
+    if (hitRimTimer > 0) hitRimTimer = Math.max(0, hitRimTimer - dt);
+
     if (!isPlayingAct2) {
       sceneApi.setGlobeThreatPulse(0);
       return;
@@ -225,12 +230,19 @@ export function createThief(sceneApi, callbacks = {}) {
       const dy = destY - y;
       const dist = Math.hypot(dx, dy);
 
+      // Emit drifting soot flakes & floorboard dust from feet/sack as he scurries
+      dustEmitTimer -= dt;
+      if (dustEmitTimer <= 0) {
+        sceneApi.spawnScurryDust(x, y);
+        dustEmitTimer = 0.11;
+      }
+
       if (dist > 0.014) {
         const step = Math.min(dist, speed * dt);
         x += (dx / dist) * step;
         y += (dy / dist) * step;
         facingRight = dx >= 0;
-        stridePhase += dt * (speed * 44);
+        stridePhase += dt * Math.max(7.5, speed * 62);
         scaleFactor = computeDepthScale(y, false);
       } else if (waypoint) {
         waypoint = null;
@@ -243,7 +255,6 @@ export function createThief(sceneApi, callbacks = {}) {
           }
           scheduleNextAttack(gameTime, 1.4);
         } else {
-          // Fair 2.4s Snow Globe grab window
           state = 'grabbing_globe';
           timer = 2.4;
           sceneApi.setGlobeThreatPulse(1.0);
@@ -255,7 +266,7 @@ export function createThief(sceneApi, callbacks = {}) {
     if (state === 'grabbing_globe') {
       timer -= dt;
       const u = 1 - Math.max(0, timer) / 2.4;
-      scaleFactor = 0.37 + u * 0.06;
+      scaleFactor = 0.37 + u * 0.065;
       sceneApi.setGlobeThreatPulse(0.6 + u * 0.4);
 
       if (timer <= 0) {
@@ -268,7 +279,10 @@ export function createThief(sceneApi, callbacks = {}) {
 
     if (state === 'recoiling') {
       timer -= dt;
-      x += recoilDirX * 0.26 * dt;
+      const u = 1 - Math.max(0, timer) / 0.36;
+      // Directional knockback impulse + tilted tumble spin
+      x += recoilDirX * (0.34 * (1 - u * 0.55)) * dt;
+      recoilSpin = recoilDirX * u * 0.42;
       if (timer <= 0) {
         scheduleNextAttack(gameTime, 0.8);
       }
@@ -285,33 +299,82 @@ export function createThief(sceneApi, callbacks = {}) {
     if (!ready[key]) return;
     const img = sprites[key];
 
-    // Feet anchored strictly to floor plane Y (bottom center)
-    const footX = rect.x + x * rect.w;
-    const bobY = state === 'stalking' ? Math.abs(Math.sin(stridePhase)) * 5 : 0;
-    const footY = rect.y + y * rect.h - bobY;
+    const baseFootX = rect.x + x * rect.w;
+    const baseFootY = rect.y + y * rect.h;
 
     const drawH = scaleFactor * rect.h;
     const drawW = drawH * (img.naturalWidth / Math.max(1, img.naturalHeight));
-    const alpha = state === 'recoiling' ? Math.max(0.12, timer / 0.32) : 0.94;
+
+    // Procedural predator motion: rhythmic hop/bob, lean, squash/stretch, breathing & anticipation shiver
+    let hopPx = 0;
+    let leanRad = 0;
+    let sx = 1.0;
+    let sy = 1.0;
+    let jitterX = 0;
+    let jitterY = 0;
+
+    if (state === 'stalking') {
+      const hopWave = Math.abs(Math.sin(stridePhase));
+      hopPx = hopWave * 11;
+      // Squash slightly on footplant, stretch vertically at apex of scurry hop
+      sx = 1.0 + (0.5 - hopWave) * 0.09;
+      sy = 1.0 + (hopWave - 0.5) * 0.08 + Math.sin(breathPhase) * 0.015;
+      leanRad = (facingRight ? 1 : -1) * (0.065 + hopWave * 0.035);
+    } else if (state === 'grabbing_globe') {
+      // Anticipation micro-jitter shiver + deep predatory breathing pulse
+      const u = 1 - Math.max(0, timer) / 2.4;
+      const shiver = 1.5 + u * 4.2;
+      jitterX = (Math.random() - 0.5) * shiver;
+      jitterY = (Math.random() - 0.5) * shiver * 0.7;
+      sy = 1.0 + Math.sin(breathPhase * 2.2) * 0.035;
+      sx = 1.0 - Math.sin(breathPhase * 2.2) * 0.025;
+      leanRad = Math.sin(breathPhase * 3.5) * 0.035;
+    } else if (state === 'recoiling') {
+      const u = 1 - Math.max(0, timer) / 0.36;
+      hopPx = Math.sin(u * Math.PI) * 18;
+      leanRad = recoilSpin;
+      sx = 1.05 - u * 0.1;
+      sy = 0.94 + u * 0.06;
+    }
+
+    const alpha = state === 'recoiling' ? Math.max(0.12, timer / 0.36) : 0.95;
 
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Grounded elliptical contact shadow directly under his feet
-    const shGrad = ctx.createRadialGradient(footX, footY, drawW * 0.05, footX, footY, drawW * 0.42);
-    shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.74)');
+    // Dynamic ground contact shadow: scales/shifts with hop height & darkens closer to foreground moonlight
+    const hopFactor = Math.max(0.68, 1 - hopPx / 34);
+    const depthDarkness = 0.62 + Math.max(0, Math.min(0.24, (y - 0.80) * 3.0));
+    const shW = drawW * 0.44 * hopFactor;
+    const shH = drawH * 0.058 * hopFactor;
+    const shGrad = ctx.createRadialGradient(baseFootX, baseFootY, shW * 0.1, baseFootX, baseFootY, shW);
+    shGrad.addColorStop(0, `rgba(0, 0, 0, ${(depthDarkness * hopFactor).toFixed(3)})`);
     shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = shGrad;
     ctx.beginPath();
-    ctx.ellipse(footX, footY, drawW * 0.42, drawH * 0.055, 0, 0, Math.PI * 2);
+    ctx.ellipse(baseFootX, baseFootY, shW, shH, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw sprite with bottom-center origin (zero expensive ctx.filter repaints)
-    ctx.translate(footX, footY);
-    if (key === 'stalk' && !facingRight) {
-      ctx.scale(-1, 1);
-    }
+    // Draw lively sprite anchored at bare feet (bottom center)
+    ctx.translate(baseFootX + jitterX, baseFootY - hopPx + jitterY);
+    ctx.rotate(leanRad);
+    const flipX = key === 'stalk' && !facingRight ? -1 : 1;
+    ctx.scale(flipX * sx, sy);
     ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+
+    // Brief icy-cyan cold impact rim flash on hit
+    if (hitRimTimer > 0) {
+      const rf = hitRimTimer / 0.16;
+      ctx.globalCompositeOperation = 'screen';
+      const rGrad = ctx.createRadialGradient(0, -drawH * 0.55, drawW * 0.05, 0, -drawH * 0.55, drawW * 0.55);
+      rGrad.addColorStop(0, `rgba(210, 246, 255, ${(0.55 * rf).toFixed(3)})`);
+      rGrad.addColorStop(1, 'rgba(130, 210, 255, 0)');
+      ctx.fillStyle = rGrad;
+      ctx.beginPath();
+      ctx.arc(0, -drawH * 0.55, drawW * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
 
     if (debugOverlay) {
@@ -334,6 +397,8 @@ export function createThief(sceneApi, callbacks = {}) {
     timer = 0;
     waypoint = null;
     lastSpawnIdx = -1;
+    hitRimTimer = 0;
+    recoilSpin = 0;
     sceneApi.setGlobeThreatPulse(0);
   }
 

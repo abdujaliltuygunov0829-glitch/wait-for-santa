@@ -1,12 +1,14 @@
-// 2.5D Photorealistic Room Compositor (v4)
-// Soft multiply radial-feathered stolen-gift shadows + torn-ribbon flecks,
-// smooth feathered diagonal moonlight shafts (zero hard polygon edges), and ?debug=1 calibration.
+// 2.5D Photorealistic Interactive Room Compositor (Phase 1 Reactive Room)
+// - Christmas Tree hit: damped horizontal shake/jiggle, falling pine needles, dimmed/shattered bulbs, snow-dust patches
+// - Wrapped Gift hits: physical micro-hop/tilt recoil wiggle + melting white snow splat (~10s)
+// - Wall/Floor/Window hits: persistent fading snow splat decals (~8s) + window frost cracks
 
 export const LANDMARKS = {
   lamp: { x: 0.015, y: 0.56, r: 0.14 },
   fireplace: { x: 0.165, y: 0.54, w: 0.145, h: 0.22 },
   leftWindow: { x: 0.348, y: 0.275, w: 0.088, h: 0.285 },
   rightWindow: { x: 0.576, y: 0.275, w: 0.078, h: 0.285 },
+  tree: { x: 0.39, y: 0.20, w: 0.21, h: 0.52 },
   snowGlobe: { x: 0.500, y: 0.525, r: 0.026 },
   door: { x: 0.748, y: 0.295, w: 0.146, h: 0.515 },
   transom: { x: 0.762, y: 0.222, w: 0.125, h: 0.058 },
@@ -33,8 +35,6 @@ const TREE_BULBS = [
   { x: 0.535, y: 0.660, col: 'rgba(255, 195, 85, ' }
 ];
 
-// Pre-bakes a multi-stop soft-feathered volumetric shaft texture whose left, right, top, and floor edges
-// all fade smoothly to opacity 0 (eliminating any hard trapezoid polygon edges).
 function createFeatheredShaftCanvas() {
   const w = 256;
   const h = 512;
@@ -43,7 +43,6 @@ function createFeatheredShaftCanvas() {
   c.height = h;
   const g = c.getContext('2d');
 
-  // Vertical soft falloff (window -> floor)
   const vGrad = g.createLinearGradient(0, 0, 0, h);
   vGrad.addColorStop(0.0, 'rgba(148, 192, 238, 0.0)');
   vGrad.addColorStop(0.14, 'rgba(148, 192, 238, 0.42)');
@@ -53,7 +52,6 @@ function createFeatheredShaftCanvas() {
   g.fillStyle = vGrad;
   g.fillRect(0, 0, w, h);
 
-  // Horizontal Gaussian-like soft feathering on both left & right edges
   g.globalCompositeOperation = 'destination-in';
   const hGrad = g.createLinearGradient(0, 0, w, 0);
   hGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
@@ -118,8 +116,14 @@ export function createScene(onPlateLoaded) {
 
   const sootPuffs = [];
   const hitFlecks = [];
+  const pineNeedles = []; // Falling pine needles & ornament glass shards
+  const snowSplats = [];  // Persistent melting snow splats & window frost cracks
+
   const stolenGifts = [false, false, false, false];
-  // Faint scattered torn-ribbon / soot flecks left behind where each gift was stolen
+  const giftRecoilTimers = [0, 0, 0, 0]; // Physical recoil wiggle timers per gift
+  const brokenBulbs = new Set();
+  let treeShakeTimer = 0;
+
   const stolenDebris = LANDMARKS.gifts.map((g) =>
     Array.from({ length: 7 }, (_, j) => ({
       x: g.x + g.w * (0.15 + Math.random() * 0.7),
@@ -134,7 +138,6 @@ export function createScene(onPlateLoaded) {
   let debugOverlay = new URLSearchParams(window.location.search).get('debug') === '1';
 
   function spawnSootPuff(normX, normY, count = 14, spread = 0.045) {
-    // Cap active soot pool for rock-solid 60 fps
     if (sootPuffs.length > 70) sootPuffs.splice(0, count);
     for (let i = 0; i < count; i++) {
       sootPuffs.push({
@@ -150,22 +153,120 @@ export function createScene(onPlateLoaded) {
     }
   }
 
-  function spawnHitFlecks(normX, normY, count = 9) {
-    // 6-10 small, crisp scattering ash/snow flecks drifting off the recoil sprite (zero flat dark oval!)
+  function spawnScurryDust(normX, normY) {
+    // Tiny subtle floorboard dust & soot flakes emitted by scurrying thief feet/sack
+    if (hitFlecks.length > 85) hitFlecks.splice(0, 3);
+    for (let i = 0; i < 2; i++) {
+      hitFlecks.push({
+        x: normX + (Math.random() - 0.5) * 0.025,
+        y: normY - Math.random() * 0.025,
+        vx: (Math.random() - 0.5) * 0.035,
+        vy: -0.02 - Math.random() * 0.03,
+        size: 1.5 + Math.random() * 2.0,
+        life: 0,
+        maxLife: 0.38 + Math.random() * 0.32,
+        isSnow: false
+      });
+    }
+  }
+
+  function spawnHitFlecks(normX, normY, count = 10) {
+    if (hitFlecks.length > 90) hitFlecks.splice(0, count);
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 0.06 + Math.random() * 0.12;
+      const spd = 0.06 + Math.random() * 0.13;
       hitFlecks.push({
         x: normX + (Math.random() - 0.5) * 0.035,
         y: normY + (Math.random() - 0.5) * 0.06,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd - 0.04,
-        size: 2.0 + Math.random() * 2.5,
+        size: 2.0 + Math.random() * 2.8,
         life: 0,
-        maxLife: 0.42 + Math.random() * 0.34,
+        maxLife: 0.42 + Math.random() * 0.36,
         isSnow: i % 2 === 0
       });
     }
+  }
+
+  function addSnowSplat(normX, normY, opts = {}) {
+    if (snowSplats.length > 26) snowSplats.shift();
+    snowSplats.push({
+      x: normX,
+      y: normY,
+      r: opts.r ?? (0.011 + Math.random() * 0.008),
+      life: 0,
+      maxLife: opts.maxLife ?? 8.0,
+      type: opts.type ?? 'wall', // 'wall' | 'gift' | 'tree' | 'window'
+      seed: Math.random() * Math.PI * 2
+    });
+  }
+
+  // Interactive room hit detection when a snowball lands on the environment
+  function registerSurfaceHit(normX, normY) {
+    const pan = Math.max(-0.95, Math.min(0.95, (normX - 0.5) * 2.1));
+
+    // 1. Check Wrapped Gift Boxes
+    for (let i = 0; i < LANDMARKS.gifts.length; i++) {
+      if (stolenGifts[i]) continue;
+      const g = LANDMARKS.gifts[i];
+      if (normX >= g.x && normX <= g.x + g.w && normY >= g.y && normY <= g.y + g.h) {
+        giftRecoilTimers[i] = 0.36; // physical micro-hop/tilt wiggle!
+        addSnowSplat(normX, normY, { r: 0.013, maxLife: 10.0, type: 'gift' });
+        spawnHitFlecks(normX, normY, 6);
+        return { surface: 'gift', pan };
+      }
+    }
+
+    // 2. Check Christmas Tree triangular silhouette
+    const t = LANDMARKS.tree;
+    if (normX >= t.x && normX <= t.x + t.w && normY >= t.y && normY <= t.y + t.h) {
+      const relY = (normY - t.y) / t.h; // 0 top .. 1 bottom
+      const halfWidthAtY = (0.025 + relY * 0.095);
+      if (Math.abs(normX - 0.495) <= halfWidthAtY) {
+        treeShakeTimer = 0.42;
+        addSnowSplat(normX, normY, { r: 0.015, maxLife: 11.0, type: 'tree' });
+
+        // Dim/shatter 1-2 nearest RGB ornaments
+        let shattered = 0;
+        for (let b = 0; b < TREE_BULBS.length && shattered < 2; b++) {
+          if (brokenBulbs.has(b)) continue;
+          const bulb = TREE_BULBS[b];
+          if (Math.hypot(bulb.x - normX, bulb.y - normY) < 0.085) {
+            brokenBulbs.add(b);
+            shattered++;
+          }
+        }
+
+        // Falling pine-needle flecks & ornament shards
+        for (let n = 0; n < 12; n++) {
+          pineNeedles.push({
+            x: normX + (Math.random() - 0.5) * 0.055,
+            y: normY + (Math.random() - 0.5) * 0.04,
+            vx: (Math.random() - 0.5) * 0.05,
+            vy: -0.02 + Math.random() * 0.04,
+            rot: Math.random() * Math.PI,
+            vRot: (Math.random() - 0.5) * 8,
+            life: 0,
+            maxLife: 0.8 + Math.random() * 0.65,
+            isShard: n < 2
+          });
+        }
+        return { surface: 'tree', pan };
+      }
+    }
+
+    // 3. Check Twin Windows
+    const inWin = (w) => normX >= w.x && normX <= w.x + w.w && normY >= w.y && normY <= w.y + w.h;
+    if (inWin(LANDMARKS.leftWindow) || inWin(LANDMARKS.rightWindow)) {
+      addSnowSplat(normX, normY, { r: 0.014, maxLife: 8.5, type: 'window' });
+      spawnHitFlecks(normX, normY, 7);
+      return { surface: 'window', pan };
+    }
+
+    // 4. Default Wall / Floor / Door splat
+    addSnowSplat(normX, normY, { r: 0.012, maxLife: 8.0, type: 'wall' });
+    spawnHitFlecks(normX, normY, 5);
+    return { surface: 'wall', pan };
   }
 
   function spawnChimneyBurst() {
@@ -198,6 +299,11 @@ export function createScene(onPlateLoaded) {
   function update(dt, phaseInfo) {
     const snowSpeed = phaseInfo.isPhase3 ? 2.1 : phaseInfo.isPhase2 ? 1.55 : 1.0;
 
+    if (treeShakeTimer > 0) treeShakeTimer = Math.max(0, treeShakeTimer - dt);
+    for (let i = 0; i < giftRecoilTimers.length; i++) {
+      if (giftRecoilTimers[i] > 0) giftRecoilTimers[i] = Math.max(0, giftRecoilTimers[i] - dt);
+    }
+
     for (let i = 0; i < windowFlakes.length; i++) {
       const f = windowFlakes[i];
       f.u += f.vx * snowSpeed * dt;
@@ -212,9 +318,8 @@ export function createScene(onPlateLoaded) {
     for (let i = sootPuffs.length - 1; i >= 0; i--) {
       const p = sootPuffs[i];
       p.life += dt;
-      if (p.life >= p.maxLife) {
-        sootPuffs.splice(i, 1);
-      } else {
+      if (p.life >= p.maxLife) sootPuffs.splice(i, 1);
+      else {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.r += dt * 20;
@@ -224,12 +329,30 @@ export function createScene(onPlateLoaded) {
     for (let i = hitFlecks.length - 1; i >= 0; i--) {
       const f = hitFlecks[i];
       f.life += dt;
-      if (f.life >= f.maxLife) {
-        hitFlecks.splice(i, 1);
-      } else {
+      if (f.life >= f.maxLife) hitFlecks.splice(i, 1);
+      else {
         f.vy += 0.18 * dt;
         f.x += f.vx * dt;
         f.y += f.vy * dt;
+      }
+    }
+
+    for (let i = pineNeedles.length - 1; i >= 0; i--) {
+      const n = pineNeedles[i];
+      n.life += dt;
+      if (n.life >= n.maxLife) pineNeedles.splice(i, 1);
+      else {
+        n.vy += 0.22 * dt;
+        n.x += n.vx * dt;
+        n.y += n.vy * dt;
+        n.rot += n.vRot * dt;
+      }
+    }
+
+    for (let i = snowSplats.length - 1; i >= 0; i--) {
+      snowSplats[i].life += dt;
+      if (snowSplats[i].life >= snowSplats[i].maxLife) {
+        snowSplats.splice(i, 1);
       }
     }
   }
@@ -239,8 +362,6 @@ export function createScene(onPlateLoaded) {
     const y = rect.y + winNorm.y * rect.h;
     const w = winNorm.w * rect.w;
     const h = winNorm.h * rect.h;
-
-    // Skip if window is completely outside viewport
     if (x + w < 0 || x > window.innerWidth) return;
 
     ctx.save();
@@ -262,13 +383,11 @@ export function createScene(onPlateLoaded) {
     ctx.restore();
   }
 
-  // Smooth multi-stop feathered diagonal moonlight shafts (zero hard polygon edges!)
   function drawDiagonalMoonShafts(ctx, rect, elapsed, phaseInfo) {
     const surge = phaseInfo.isPhase3 ? 1.18 + Math.sin(elapsed * 1.8) * 0.14 : 1.0;
 
     const shafts = [
       {
-        // Left window beam angling softly down-right across rug
         originX: LANDMARKS.leftWindow.x + LANDMARKS.leftWindow.w * 0.55,
         originY: LANDMARKS.leftWindow.y + 0.02,
         angle: -0.24,
@@ -276,7 +395,6 @@ export function createScene(onPlateLoaded) {
         len: 0.72
       },
       {
-        // Right window beam angling softly down-right/forward across hardwood
         originX: LANDMARKS.rightWindow.x + LANDMARKS.rightWindow.w * 0.45,
         originY: LANDMARKS.rightWindow.y + 0.02,
         angle: -0.19,
@@ -303,7 +421,6 @@ export function createScene(onPlateLoaded) {
       ctx.restore();
     }
 
-    // Live drifting dust motes inside the diagonal shafts
     for (let i = 0; i < dustMotes.length; i++) {
       const m = dustMotes[i];
       const s = shafts[m.shaft];
@@ -322,6 +439,47 @@ export function createScene(onPlateLoaded) {
       ctx.fill();
     }
 
+    ctx.restore();
+  }
+
+  function drawPersistentSplats(ctx, rect) {
+    if (snowSplats.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < snowSplats.length; i++) {
+      const s = snowSplats[i];
+      const sx = rect.x + s.x * rect.w;
+      const sy = rect.y + s.y * rect.h;
+      const sr = s.r * rect.w;
+      if (sx + sr * 2 < 0 || sx - sr * 2 > window.innerWidth) continue;
+
+      // Smooth melt fade over final 40% of lifetime
+      const u = s.life / s.maxLife;
+      const fade = u < 0.6 ? 1.0 : Math.max(0, 1 - (u - 0.6) / 0.4);
+
+      // Soft irregular snow splat patch
+      const baseAlpha = s.type === 'tree' ? 0.36 : s.type === 'gift' ? 0.56 : 0.46;
+      const grad = ctx.createRadialGradient(sx, sy, sr * 0.15, sx, sy, sr);
+      grad.addColorStop(0.0, `rgba(225, 242, 255, ${(baseAlpha * fade).toFixed(3)})`);
+      grad.addColorStop(0.6, `rgba(182, 218, 246, ${(baseAlpha * 0.55 * fade).toFixed(3)})`);
+      grad.addColorStop(1.0, 'rgba(182, 218, 246, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, sr * 1.12, sr * 0.88, s.seed, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Window hits also etch crisp delicate frost crack spokes
+      if (s.type === 'window') {
+        ctx.strokeStyle = `rgba(224, 246, 255, ${(0.52 * fade).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        for (let k = 0; k < 5; k++) {
+          const a = s.seed + (k / 5) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + Math.cos(a) * sr * 1.35, sy + Math.sin(a) * sr * 1.35);
+          ctx.stroke();
+        }
+      }
+    }
     ctx.restore();
   }
 
@@ -345,6 +503,56 @@ export function createScene(onPlateLoaded) {
 
     if (ready) {
       ctx.drawImage(plate, rect.x, rect.y, rect.w, rect.h);
+
+      // Reactive Christmas Tree damped horizontal jiggle slice when hit!
+      if (treeShakeTimer > 0) {
+        const t = LANDMARKS.tree;
+        const jiggleX = Math.sin(treeShakeTimer * 52) * (treeShakeTimer / 0.42) * 8.5;
+        const sx = t.x * plate.naturalWidth;
+        const sy = t.y * plate.naturalHeight;
+        const sw = t.w * plate.naturalWidth;
+        const sh = t.h * plate.naturalHeight;
+        ctx.save();
+        ctx.drawImage(
+          plate,
+          sx, sy, sw, sh,
+          rect.x + t.x * rect.w + jiggleX,
+          rect.y + t.y * rect.h,
+          t.w * rect.w,
+          t.h * rect.h
+        );
+        ctx.restore();
+      }
+
+      // Reactive Wrapped Gift physical micro-hop & tilt recoil slice when hit!
+      for (let i = 0; i < LANDMARKS.gifts.length; i++) {
+        const rt = giftRecoilTimers[i];
+        if (rt <= 0 || stolenGifts[i]) continue;
+        const g = LANDMARKS.gifts[i];
+        const u = rt / 0.36;
+        const hopY = -Math.sin(u * Math.PI) * 7.5;
+        const tilt = Math.sin(rt * 42) * u * 0.085;
+        const dx = rect.x + g.x * rect.w;
+        const dy = rect.y + g.y * rect.h;
+        const dw = g.w * rect.w;
+        const dh = g.h * rect.h;
+
+        ctx.save();
+        ctx.translate(dx + dw * 0.5, dy + dh * 0.5 + hopY);
+        ctx.rotate(tilt);
+        ctx.drawImage(
+          plate,
+          g.x * plate.naturalWidth,
+          g.y * plate.naturalHeight,
+          g.w * plate.naturalWidth,
+          g.h * plate.naturalHeight,
+          -dw * 0.5,
+          -dh * 0.5,
+          dw,
+          dh
+        );
+        ctx.restore();
+      }
     } else {
       ctx.fillStyle = '#05080d';
       ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
@@ -359,7 +567,9 @@ export function createScene(onPlateLoaded) {
     drawMaskedWindowSnow(ctx, rect, LANDMARKS.leftWindow, snowOpacity);
     drawMaskedWindowSnow(ctx, rect, LANDMARKS.rightWindow, snowOpacity);
 
-    // ACT 1 warm tungsten lamp + RGB bulb twinkles
+    // Persistent snow splat decals & window frost cracks
+    drawPersistentSplats(ctx, rect);
+
     if (useWarm) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
@@ -375,6 +585,7 @@ export function createScene(onPlateLoaded) {
       ctx.fillRect(lx - lr, ly - lr, lr * 2, lr * 2);
 
       for (let i = 0; i < TREE_BULBS.length; i++) {
+        if (brokenBulbs.has(i)) continue;
         const b = TREE_BULBS[i];
         const bx = rect.x + b.x * rect.w;
         const by = rect.y + b.y * rect.h;
@@ -392,7 +603,7 @@ export function createScene(onPlateLoaded) {
       return;
     }
 
-    // ACT 2: Soft radial-feathered multiply shadow vignette over stolen gifts (ZERO hard square box!)
+    // ACT 2: Soft radial-feathered multiply shadow over stolen gifts
     for (let i = 0; i < stolenGifts.length; i++) {
       if (!stolenGifts[i]) continue;
       const g = LANDMARKS.gifts[i];
@@ -416,7 +627,6 @@ export function createScene(onPlateLoaded) {
       ctx.fill();
       ctx.restore();
 
-      // Faint scattered soot & torn-ribbon flecks where the gift used to sit
       ctx.save();
       const flecks = stolenDebris[i];
       for (let j = 0; j < flecks.length; j++) {
@@ -433,7 +643,7 @@ export function createScene(onPlateLoaded) {
       ctx.restore();
     }
 
-    // Subtle cold glass rim glint on Snow Globe (delicate crescent sparkle, never a blinding LED)
+    // Subtle delicate cold glass rim glint on Snow Globe
     const sgx = rect.x + LANDMARKS.snowGlobe.x * rect.w;
     const sgy = rect.y + LANDMARKS.snowGlobe.y * rect.h;
     const sgr = LANDMARKS.snowGlobe.r * rect.w;
@@ -496,11 +706,30 @@ export function createScene(onPlateLoaded) {
         const fy = rect.y + f.y * rect.h;
         const fade = Math.max(0, 1 - f.life / f.maxLife);
         ctx.fillStyle = f.isSnow
-          ? `rgba(215, 240, 255, ${(0.82 * fade).toFixed(3)})`
-          : `rgba(22, 26, 32, ${(0.78 * fade).toFixed(3)})`;
+          ? `rgba(215, 240, 255, ${(0.84 * fade).toFixed(3)})`
+          : `rgba(22, 26, 32, ${(0.76 * fade).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(fx, fy, f.size, 0, Math.PI * 2);
         ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (pineNeedles.length > 0) {
+      ctx.save();
+      for (let i = 0; i < pineNeedles.length; i++) {
+        const n = pineNeedles[i];
+        const nx = rect.x + n.x * rect.w;
+        const ny = rect.y + n.y * rect.h;
+        const fade = Math.max(0, 1 - n.life / n.maxLife);
+        ctx.save();
+        ctx.translate(nx, ny);
+        ctx.rotate(n.rot);
+        ctx.fillStyle = n.isShard
+          ? `rgba(210, 236, 255, ${(0.88 * fade).toFixed(3)})`
+          : `rgba(38, 68, 44, ${(0.88 * fade).toFixed(3)})`;
+        ctx.fillRect(-3.5, -1, 7, 2);
+        ctx.restore();
       }
       ctx.restore();
     }
@@ -525,6 +754,7 @@ export function createScene(onPlateLoaded) {
       drawBox(LANDMARKS.fireplace, 'fireplace', '#ff9d5c');
       drawBox(LANDMARKS.leftWindow, 'leftWin', '#7fc8ff');
       drawBox(LANDMARKS.rightWindow, 'rightWin', '#7fc8ff');
+      drawBox(LANDMARKS.tree, 'tree', '#4ee87a');
       drawBox(LANDMARKS.door, 'door', '#d9a46c');
       drawBox(LANDMARKS.transom, 'transom', '#9ed4ff');
       LANDMARKS.gifts.forEach((g, idx) => drawBox(g, `gift[${idx}]`, '#7dff9e'));
@@ -538,15 +768,21 @@ export function createScene(onPlateLoaded) {
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.fillText('snowGlobe', gx - 24, gy - gr - 4);
-
       ctx.restore();
     }
   }
 
   function reset() {
-    for (let i = 0; i < stolenGifts.length; i++) stolenGifts[i] = false;
+    for (let i = 0; i < stolenGifts.length; i++) {
+      stolenGifts[i] = false;
+      giftRecoilTimers[i] = 0;
+    }
+    brokenBulbs.clear();
+    treeShakeTimer = 0;
     sootPuffs.length = 0;
     hitFlecks.length = 0;
+    pineNeedles.length = 0;
+    snowSplats.length = 0;
     globeThreatPulse = 0;
   }
 
@@ -554,8 +790,10 @@ export function createScene(onPlateLoaded) {
     LANDMARKS,
     preloadPromise,
     spawnSootPuff,
+    spawnScurryDust,
     spawnHitFlecks,
     spawnChimneyBurst,
+    registerSurfaceHit,
     markGiftStolen,
     getRemainingGiftIndices,
     setGlobeThreatPulse,
