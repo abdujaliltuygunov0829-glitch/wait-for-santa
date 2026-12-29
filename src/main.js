@@ -8,7 +8,7 @@ import { createPlayerCamera } from './player/camera.js';
 import { createSnowSniper } from './player/gun.js';
 import { createChimneyThief } from './entities/thief.js';
 import { createSantaClimax } from './entities/santa.js';
-import { getLoadStatus } from './entities/modelLoader.js';
+import { getLoadStatus, setModelLoadProgressListener } from './entities/modelLoader.js';
 import { createAudioEngine } from './audio/audio.js';
 import { createOverlay } from './ui/overlay.js';
 
@@ -58,8 +58,6 @@ let hitStopUntilMs = 0;
 
 let blackoutTriggered = false;
 let sootBurstTriggered = false;
-let stageBKickedOff = false;
-let stageBWarmedUp = false;
 let climaxTriggered = false;
 // Shipping default: debug wireframes & telemetry HUD strictly OFF on load (toggled via 'D' key only)
 let debugEnabled = false;
@@ -160,41 +158,60 @@ const santa = createSantaClimax(scene, {
 
 const overlay = createOverlay(startGame, replayGame);
 
-function kickOffStageBAndWarmShaders() {
-  if (stageBKickedOff) return;
-  stageBKickedOff = true;
-  santa
-    .ensureLoaded()
-    .then(() => {
-      // Pre-warm Santa + axe.glb shaders off-screen during quiet Act 2 so Act 3 triggers with zero hitch!
-      if (!stageBWarmedUp && gameState === 'playing') {
-        stageBWarmedUp = true;
-        const prevPos = santa.root.position.clone();
-        const prevVis = santa.root.visible;
-        santa.root.position.set(0, -20, 0);
-        santa.root.visible = true;
-        renderer.compile(scene, playerCam.camera);
-        santa.root.position.copy(prevPos);
-        santa.root.visible = prevVis;
-      }
-    })
-    .catch(() => {});
+// =========================================================================
+// UPFRONT FULL PRELOAD (SFX + Stage A + Stage B) & SINGLE WARMUP RENDER BEHIND ENTER
+// Eliminates ALL mid-game parsing stalls and ALL t=90.0s / decapitation shader compiles!
+// =========================================================================
+let sfxDone = false;
+let modelFilesDone = 0;
+const MODEL_FILES_TOTAL = 10;
+
+function updateLoadingBar() {
+  // 15% audio prefetch + 77% 10 model/clip files + 8% upfront shader warmup
+  const pct = (sfxDone ? 15 : 4) + (modelFilesDone / MODEL_FILES_TOTAL) * 77;
+  overlay.setLoadProgress(pct, `Loading assets... ${Math.round(pct)}%`);
 }
 
-// Stage A (required before ENTER): All 15 SFX + real 3D Thief FBX rig & 3 clips (~2.8 MB)
-// Stage B is deferred until after the 0:04.0 blackout (t >= 5.2s) EXCEPT when jumping straight to ?t=85!
-if (urlStartTime >= 75) {
-  kickOffStageBAndWarmShaders();
-}
-Promise.all([audio.prefetchAll(), thief.preloadPromise]).then(() => {
-  // Pre-warm room + Thief skinned shaders once before ENTER unlocks so first spawn has zero stutter!
-  const prevVis = thief.root.visible;
-  const prevPos = thief.root.position.clone();
-  thief.root.position.set(0, -18, 0);
-  thief.root.visible = true;
+setModelLoadProgressListener((done) => {
+  modelFilesDone = done;
+  updateLoadingBar();
+});
+
+updateLoadingBar();
+
+const sfxPromise = audio.prefetchAll().then(() => {
+  sfxDone = true;
+  updateLoadingBar();
+});
+
+// Load Stage A (Thief) + Stage B (Santa + clips + axe.glb) completely behind ENTER before unlocking!
+Promise.all([sfxPromise, thief.preloadPromise, santa.ensureLoaded()]).then(() => {
+  overlay.setLoadProgress(94, 'Warming shaders...');
+
+  // Place Santa (+ axe.glb), Thief (split body/head + pre-allocated severedHeadGroup + stump),
+  // and pooled physics meshes (snowball, coal, wood splinters) cleanly inside the camera frustum
+  // with active non-zero light intensities for ONE compile + ONE warmup render!
+  const prevSantaPos = santa.root.position.clone();
+  const prevSantaVis = santa.root.visible;
+  const prevThiefPos = thief.root.position.clone();
+
+  lighting.setWarmupIntensities();
+  santa.root.position.set(-0.55, 0, -1.65);
+  santa.root.visible = true;
+  thief.root.position.set(0.55, 0, -1.65);
+  thief.setWarmupVisible(true);
+  physics.setWarmupVisible(true);
+
   renderer.compile(scene, playerCam.camera);
-  thief.root.position.copy(prevPos);
-  thief.root.visible = prevVis;
+  renderer.render(scene, playerCam.camera);
+
+  // Immediately restore normal initial hidden state before ENTER unlocks
+  santa.root.position.copy(prevSantaPos);
+  santa.root.visible = prevSantaVis;
+  thief.root.position.copy(prevThiefPos);
+  thief.setWarmupVisible(false);
+  physics.setWarmupVisible(false);
+  lighting.reset();
 
   assetsReady = true;
   overlay.setEnterReady();
@@ -332,10 +349,6 @@ function startGame(opts = {}) {
   audio.unlock();
   overlay.hideStart();
   overlay.hideEnding();
-  // Stage B is deferred until after 0:04.0 blackout (t >= 5.2s) so ENTER stays buttery smooth!
-  if (urlStartTime >= 75) {
-    kickOffStageBAndWarmShaders();
-  }
   beginRun(urlStartTime, !opts.isTouch);
 }
 
@@ -421,7 +434,6 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === '9') {
-    kickOffStageBAndWarmShaders();
     if (gameState === 'start' && assetsReady) {
       startGame();
       setWallClockTo(85.0);
@@ -450,7 +462,7 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// MAIN 3D ANIMATION & PHYSICS LOOP
+// MAIN 3D ANIMATION, PHYSICS LOOP & BUILT-IN HITCH PROFILER (D KEY ONLY)
 // =========================================================================
 let lastFrameMs = performance.now();
 let fpsAccum = 0;
@@ -458,45 +470,22 @@ let fpsFrames = 0;
 let currentFps = 60;
 let lowFpsStreak = 0;
 
+// Lightweight rolling 3s hitch profiler (zero overhead when D HUD is hidden, logs >60ms hitches)
+const frameHistory = []; // ring of { tMs, frameMs }
+let lastHitchLogMs = -9999;
+let avgPhysMs = 0;
+let avgAnimMs = 0;
+let avgFxMs = 0;
+let avgRenderMs = 0;
+
 function animate(nowMs) {
   requestAnimationFrame(animate);
 
-  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+  const frameStartMs = performance.now();
+  const rawFrameMs = Math.max(0.1, nowMs - lastFrameMs);
+  const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
   lastFrameMs = nowMs;
   const elapsedSec = nowMs / 1000;
-
-  // Rolling FPS tracker + lightweight dynamic pixelRatio safeguard if sustained < 30 FPS
-  fpsAccum += dt;
-  fpsFrames++;
-  if (fpsAccum >= 0.5) {
-    currentFps = Math.round(fpsFrames / fpsAccum);
-    fpsAccum = 0;
-    fpsFrames = 0;
-
-    if (gameState === 'playing' && gameTime > 5.0 && currentFps < 30 && activePixelRatio > 0.85) {
-      lowFpsStreak++;
-      if (lowFpsStreak >= 4) {
-        lowFpsStreak = 0;
-        activePixelRatio = Math.max(0.85, +(activePixelRatio - 0.15).toFixed(2));
-        renderer.setPixelRatio(activePixelRatio);
-        renderer.setSize(window.innerWidth, window.innerHeight);
-      }
-    } else {
-      lowFpsStreak = 0;
-    }
-
-    if (debugEnabled) {
-      const st = getLoadStatus();
-      const td = thief.getDiagnostics();
-      const sd = santa.getDiagnostics();
-      overlay.setDebugHud(
-        true,
-        `FPS: ${currentFps} (dpr ${activePixelRatio}) | Bodies: ${physics.getBodyCount()} | t: ${gameTime.toFixed(1)}s\n` +
-        `StageA: ${st.stageA} | StageB: ${st.stageB} | Thief split: ${td.headTris}/${td.bodyTris} tris\n` +
-        `Santa bones: RH=${sd.rightHand} | Head=${sd.head} | Neck=${sd.neck}`
-      );
-    }
-  }
 
   if (gameState === 'playing' && pausedAtMs === null) {
     gameTime = (nowMs - runStartMs) / 1000;
@@ -505,11 +494,6 @@ function animate(nowMs) {
       blackoutTriggered = true;
       audio.playPowerOut();
       playerCam.addShake(0.14);
-    }
-
-    // Defer Stage B sequential preload until after the 0:04.0 blackout finishes (zero startup stutter!)
-    if (!stageBKickedOff && gameTime >= 5.2) {
-      kickOffStageBAndWarmShaders();
     }
 
     if (!sootBurstTriggered && gameTime >= 5.5) {
@@ -522,14 +506,16 @@ function animate(nowMs) {
     }
   }
 
-  // Hitstop freeze frame (~30-40ms on snowball thief hit or axe decapitation)
+  // Hitstop freeze frame (~30-45ms on snowball thief hit or axe decapitation)
   if (nowMs < hitStopUntilMs) {
     renderer.render(scene, playerCam.camera);
     return;
   }
 
-  // Step real cannon-es physics world!
+  // 1. Physics subsystem timing
+  const tPhys0 = performance.now();
   physics.step(dt);
+  const physMs = performance.now() - tPhys0;
 
   // Update flying snowball trails & arrival reactions on gifts/branches/baubles
   for (let i = activeSnowballs.length - 1; i >= 0; i--) {
@@ -583,6 +569,8 @@ function animate(nowMs) {
     underLightStrength: isAct4 ? santa.getUnderLightStrength() : 0
   };
 
+  // 2. Animation & entity subsystem timing (camera, gun, mixers, bone sync, props)
+  const tAnim0 = performance.now();
   playerCam.setAct1Mode(isAct1);
   if (isPhase3) {
     playerCam.setPhase3Tension(0.35 + ((gameTime - 70.0) / 20.0) * 0.65);
@@ -599,7 +587,6 @@ function animate(nowMs) {
     }
     overlay.setReticleReloading(gun.isReloading());
 
-    // Brighten reticle ONLY when centered tightly on Thief's bone-driven hit capsules/spheres
     let aimingAtThief = false;
     if (thief.isShootable()) {
       raycaster.setFromCamera(centerNDC, playerCam.camera);
@@ -607,7 +594,6 @@ function animate(nowMs) {
     }
     overlay.setReticleOnTarget(aimingAtThief);
 
-    // Update minimal Act 2 gift counter & pulsing Snow Globe threat warning
     const remGifts = propsRefs.getRemainingGifts().length;
     const globeThreat = thief.getGlobeThreatProgress ? thief.getGlobeThreatProgress() : 0;
     overlay.setThreatHud(isAct2, remGifts, propsRefs.gifts.length, globeThreat);
@@ -619,15 +605,84 @@ function animate(nowMs) {
   }
 
   propsRefs.update(dt, elapsedSec);
+  thief.update(dt, gameTime, isAct2, playerCam.camera.position, santa.root.position);
+  const animMs = performance.now() - tAnim0;
+
+  // 3. FX & lighting subsystem timing (snow, particles, lighting)
+  const tFx0 = performance.now();
   lighting.update(gameTime, dt, phaseInfo);
   particles.update(dt, playerCam.camera.quaternion, phaseInfo);
-  thief.update(dt, gameTime, isAct2, playerCam.camera.position, santa.root.position);
-
   if (gameState === 'playing' || gameState === 'climax') {
     audio.update(dt, gameTime, phaseInfo);
   }
+  const fxMs = performance.now() - tFx0;
 
+  // 4. WebGL render subsystem timing
+  const tRnd0 = performance.now();
   renderer.render(scene, playerCam.camera);
+  const renderMs = performance.now() - tRnd0;
+
+  // Exponential smoothing for readable HUD subsystem readouts
+  avgPhysMs = avgPhysMs * 0.88 + physMs * 0.12;
+  avgAnimMs = avgAnimMs * 0.88 + animMs * 0.12;
+  avgFxMs = avgFxMs * 0.88 + fxMs * 0.12;
+  avgRenderMs = avgRenderMs * 0.88 + renderMs * 0.12;
+
+  const totalCpuMs = performance.now() - frameStartMs;
+  const reportedFrameMs = Math.max(rawFrameMs, totalCpuMs);
+
+  // Rolling 3-second worst-frame ring buffer
+  frameHistory.push({ tMs: nowMs, frameMs: reportedFrameMs });
+  while (frameHistory.length > 0 && nowMs - frameHistory[0].tMs > 3000) {
+    frameHistory.shift();
+  }
+
+  // Throttled console.warn('[HITCH]', ...) whenever any live frame exceeds 60ms (max 1 per 0.5s)
+  if ((gameState === 'playing' || gameState === 'climax') && reportedFrameMs > 60 && nowMs - lastHitchLogMs >= 500) {
+    lastHitchLogMs = nowMs;
+    const rInfo = renderer.info.render;
+    console.warn(
+      `[HITCH] t=${gameTime.toFixed(2)}s (${gameState}/${santaPhase}) frame=${reportedFrameMs.toFixed(1)}ms | phys=${physMs.toFixed(1)}ms anim=${animMs.toFixed(1)}ms fx=${fxMs.toFixed(1)}ms rnd=${renderMs.toFixed(1)}ms | calls=${rInfo.calls} tris=${(rInfo.triangles / 1000).toFixed(1)}k bodies=${physics.getBodyCount()}`
+    );
+  }
+
+  // Rolling FPS tracker + lightweight dynamic pixelRatio safeguard + D-key telemetry HUD
+  fpsAccum += rawFrameMs / 1000;
+  fpsFrames++;
+  if (fpsAccum >= 0.5) {
+    currentFps = Math.round(fpsFrames / fpsAccum);
+    fpsAccum = 0;
+    fpsFrames = 0;
+
+    if (gameState === 'playing' && gameTime > 5.0 && currentFps < 30 && activePixelRatio > 0.85) {
+      lowFpsStreak++;
+      if (lowFpsStreak >= 4) {
+        lowFpsStreak = 0;
+        activePixelRatio = Math.max(0.85, +(activePixelRatio - 0.15).toFixed(2));
+        renderer.setPixelRatio(activePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+    } else {
+      lowFpsStreak = 0;
+    }
+
+    if (debugEnabled) {
+      let worstMs = 0;
+      for (let i = 0; i < frameHistory.length; i++) {
+        if (frameHistory[i].frameMs > worstMs) worstMs = frameHistory[i].frameMs;
+      }
+      const rInfo = renderer.info.render;
+      const st = getLoadStatus();
+      const td = thief.getDiagnostics();
+      const sd = santa.getDiagnostics();
+      overlay.setDebugHud(
+        true,
+        `FPS: ${currentFps} | worst: ${Math.round(worstMs)}ms | phys ${avgPhysMs.toFixed(1)} | anim ${avgAnimMs.toFixed(1)} | fx ${avgFxMs.toFixed(1)} | rnd ${avgRenderMs.toFixed(1)} | calls: ${rInfo.calls} | tris: ${(rInfo.triangles / 1000).toFixed(1)}k\n` +
+        `Bodies: ${physics.getBodyCount()} | dpr: ${activePixelRatio} | t: ${gameTime.toFixed(1)}s | StageA: ${st.stageA} StageB: ${st.stageB}\n` +
+        `Thief split: ${td.headTris}/${td.bodyTris} tris | Santa: RH=${sd.rightHand} Head=${sd.head} Neck=${sd.neck}`
+      );
+    }
+  }
 }
 
 requestAnimationFrame(animate);

@@ -255,6 +255,38 @@ function splitThiefHeadAndBody(rigRoot, skinnedMesh, bones, rigHeight) {
   neckStumpCap.visible = false;
   if (bones.Neck) bones.Neck.add(neckStumpCap);
 
+  // Pre-allocate the severed Thief head BufferGeometry + Mesh + neck cap AT LOAD TIME
+  // so axe_thud decapitation writes into existing buffers with ZERO material/shader compilation!
+  const headVertexCount = split.headIndices.length;
+  const severedPosArr = new Float32Array(headVertexCount * 3);
+  const severedNormArr = new Float32Array(headVertexCount * 3);
+  const severedUvArr = new Float32Array(headVertexCount * 2);
+  const uvAttr = geo.attributes.uv;
+  if (uvAttr) {
+    for (let i = 0; i < headVertexCount; i++) {
+      const vi = split.headIndices[i];
+      severedUvArr[i * 2] = uvAttr.getX(vi);
+      severedUvArr[i * 2 + 1] = uvAttr.getY(vi);
+    }
+  }
+  const severedGeo = new THREE.BufferGeometry();
+  severedGeo.setAttribute('position', new THREE.BufferAttribute(severedPosArr, 3));
+  severedGeo.setAttribute('normal', new THREE.BufferAttribute(severedNormArr, 3));
+  severedGeo.setAttribute('uv', new THREE.BufferAttribute(severedUvArr, 2));
+
+  const severedHeadMesh = new THREE.Mesh(severedGeo, sharedMat);
+  severedHeadMesh.frustumCulled = false;
+  severedHeadMesh.castShadow = true;
+  severedHeadMesh.receiveShadow = true;
+
+  const severedNeckCap = new THREE.Mesh(new THREE.CircleGeometry(0.072, 12), stumpMat);
+  severedNeckCap.rotation.x = Math.PI / 2;
+
+  const severedHeadGroup = new THREE.Group();
+  severedHeadGroup.name = 'SeveredThiefHead3D';
+  severedHeadGroup.add(severedHeadMesh, severedNeckCap);
+  severedHeadGroup.visible = false;
+
   return {
     thiefBodyMesh,
     thiefHeadAttached,
@@ -263,75 +295,68 @@ function splitThiefHeadAndBody(rigRoot, skinnedMesh, bones, rigHeight) {
     bodyTris,
     sharedMat,
     stumpMat,
-    neckStumpCap
+    neckStumpCap,
+    severedHeadGroup,
+    severedHeadMesh,
+    severedNeckCap
   };
 }
 
-function bakePosedSeveredHead(thiefHeadAttached, headIndices, sharedMat, stumpMat) {
+// Writes the EXACT current posed world-space vertices into the PRE-ALLOCATED severedHeadGroup buffers
+// (strictly ONCE on decapitation — ZERO new geometries, materials, or shader compiles mid-play!)
+const _bakeV = new THREE.Vector3();
+const _bakeMin = new THREE.Vector3();
+const _bakeMax = new THREE.Vector3();
+const _bakeCenter = new THREE.Vector3();
+const _bakeSize = new THREE.Vector3();
+
+function updatePreallocatedSeveredHead(splitData) {
+  const { thiefHeadAttached, headIndices, severedHeadGroup, severedHeadMesh, severedNeckCap } = splitData;
   thiefHeadAttached.updateMatrixWorld(true);
   thiefHeadAttached.skeleton.update();
 
-  const geo = thiefHeadAttached.geometry;
-  const posAttr = geo.attributes.position;
-  const uvAttr = geo.attributes.uv;
+  const srcPosAttr = thiefHeadAttached.geometry.attributes.position;
+  const dstPosAttr = severedHeadMesh.geometry.attributes.position;
+  const dstArr = dstPosAttr.array;
   const idxCount = headIndices.length;
 
-  const worldPositions = new Float32Array(idxCount * 3);
-  const uvs = uvAttr ? new Float32Array(idxCount * 2) : null;
-
-  const vTmp = new THREE.Vector3();
-  const min = new THREE.Vector3(Infinity, Infinity, Infinity);
-  const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+  _bakeMin.set(Infinity, Infinity, Infinity);
+  _bakeMax.set(-Infinity, -Infinity, -Infinity);
 
   for (let i = 0; i < idxCount; i++) {
     const vi = headIndices[i];
-    vTmp.fromBufferAttribute(posAttr, vi);
-    thiefHeadAttached.applyBoneTransform(vi, vTmp);
-    vTmp.applyMatrix4(thiefHeadAttached.matrixWorld);
+    _bakeV.fromBufferAttribute(srcPosAttr, vi);
+    thiefHeadAttached.applyBoneTransform(vi, _bakeV);
+    _bakeV.applyMatrix4(thiefHeadAttached.matrixWorld);
 
-    worldPositions[i * 3] = vTmp.x;
-    worldPositions[i * 3 + 1] = vTmp.y;
-    worldPositions[i * 3 + 2] = vTmp.z;
+    dstArr[i * 3] = _bakeV.x;
+    dstArr[i * 3 + 1] = _bakeV.y;
+    dstArr[i * 3 + 2] = _bakeV.z;
 
-    min.min(vTmp);
-    max.max(vTmp);
-
-    if (uvs && uvAttr) {
-      uvs[i * 2] = uvAttr.getX(vi);
-      uvs[i * 2 + 1] = uvAttr.getY(vi);
-    }
+    _bakeMin.min(_bakeV);
+    _bakeMax.max(_bakeV);
   }
 
-  const center = new THREE.Vector3().addVectors(min, max).multiplyScalar(0.5);
-  const size = new THREE.Vector3().subVectors(max, min);
+  _bakeCenter.addVectors(_bakeMin, _bakeMax).multiplyScalar(0.5);
+  _bakeSize.subVectors(_bakeMax, _bakeMin);
 
   for (let i = 0; i < idxCount; i++) {
-    worldPositions[i * 3] -= center.x;
-    worldPositions[i * 3 + 1] -= center.y;
-    worldPositions[i * 3 + 2] -= center.z;
+    dstArr[i * 3] -= _bakeCenter.x;
+    dstArr[i * 3 + 1] -= _bakeCenter.y;
+    dstArr[i * 3 + 2] -= _bakeCenter.z;
   }
 
-  const bakedGeo = new THREE.BufferGeometry();
-  bakedGeo.setAttribute('position', new THREE.BufferAttribute(worldPositions, 3));
-  if (uvs) bakedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  bakedGeo.computeVertexNormals();
-  bakedGeo.computeBoundingSphere();
+  dstPosAttr.needsUpdate = true;
+  severedHeadMesh.geometry.computeVertexNormals();
+  severedHeadMesh.geometry.computeBoundingSphere();
 
-  const headMesh = new THREE.Mesh(bakedGeo, sharedMat);
-  headMesh.castShadow = true;
-  headMesh.receiveShadow = true;
+  const capScale = Math.max(0.75, Math.min(1.25, Math.min(_bakeSize.x, _bakeSize.z) * 0.24 / 0.072));
+  severedNeckCap.scale.setScalar(capScale);
+  severedNeckCap.position.set(0, _bakeMin.y - _bakeCenter.y + 0.025, 0);
+  severedHeadGroup.visible = true;
 
-  const capRadius = Math.max(0.055, Math.min(0.09, Math.min(size.x, size.z) * 0.24));
-  const neckCap = new THREE.Mesh(new THREE.CircleGeometry(capRadius, 12), stumpMat);
-  neckCap.rotation.x = Math.PI / 2;
-  neckCap.position.set(0, min.y - center.y + 0.025, 0);
-
-  const headGroup = new THREE.Group();
-  headGroup.name = 'SeveredThiefHead3D';
-  headGroup.add(headMesh, neckCap);
-
-  const colliderRadius = Math.max(0.13, Math.min(0.19, (size.x + size.y + size.z) / 6.2));
-  return { headGroup, center, colliderRadius };
+  const colliderRadius = Math.max(0.13, Math.min(0.19, (_bakeSize.x + _bakeSize.y + _bakeSize.z) / 6.2));
+  return { headGroup: severedHeadGroup, center: _bakeCenter.clone(), colliderRadius };
 }
 
 export function createChimneyThief(scene, propsRefs, physics, particles, callbacks = {}) {
@@ -340,11 +365,10 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   root.visible = false;
   scene.add(root);
 
-  // Toned-down cool pale-blue rim light (strictly Act 2 only — disabled once t >= 90.0s!)
+  // Toned-down cool pale-blue rim light — ALWAYS visible = true (toggled strictly via intensity = 0 so ZERO shader recompiles!)
   const ACT2_RIM_INTENSITY = 1.05;
-  const rimLight = new THREE.PointLight(0x8fb8e6, ACT2_RIM_INTENSITY, 2.6, 1.6);
+  const rimLight = new THREE.PointLight(0x8fb8e6, 0, 2.6, 1.6);
   rimLight.position.set(0, 1.42, -0.45);
-  rimLight.visible = false;
   root.add(rimLight);
 
   const { plane: shadowPlane, mat: shadowMat } = createGroundContactShadow();
@@ -414,6 +438,8 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     const skinned = norm.meshes.find((m) => m.isSkinnedMesh) || null;
     if (skinned) {
       splitData = splitThiefHeadAndBody(rigRoot, skinned, bones, norm.finalHeight);
+      // Keep pre-allocated severedHeadGroup attached to scene (hidden until decapitation) for upfront shader warmup!
+      scene.add(splitData.severedHeadGroup);
     }
 
     mixer = new THREE.AnimationMixer(rigRoot);
@@ -663,7 +689,6 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     currentYaw = Math.atan2(firstDest.x - spawnPos.x, firstDest.z - spawnPos.z);
     root.rotation.y = currentYaw;
     root.visible = true;
-    rimLight.visible = true;
     rimLight.intensity = ACT2_RIM_INTENSITY;
     if (actions.stalk) actions.stalk.timeScale = THREE.MathUtils.clamp(moveSpeed / BASE_WALK_SPEED, 0.9, 1.75);
     playAction('stalk', 0.12, true);
@@ -733,7 +758,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     }
 
     root.visible = true;
-    rimLight.visible = false; // Disable Thief PointLight in Act 3/4 (doorway backlight lights him cleanly!)
+    rimLight.intensity = 0; // Intensity 0 in Act 3/4 (NEVER toggle light.visible!)
     shadowMat.opacity = 0.75;
     root.position.set(-0.88, 0, -2.72); // behind Christmas tree trunk / fireplace shadow
     const firstPt = ACT3_PATH[0];
@@ -774,12 +799,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     if (bones.Neck) bones.Neck.getWorldPosition(_tmpSpill);
 
     if (splitData) {
-      const { headGroup, center, colliderRadius } = bakePosedSeveredHead(
-        splitData.thiefHeadAttached,
-        splitData.headIndices,
-        splitData.sharedMat,
-        splitData.stumpMat
-      );
+      const { headGroup, center, colliderRadius } = updatePreallocatedSeveredHead(splitData);
 
       splitData.thiefHeadAttached.visible = false;
       splitData.neckStumpCap.visible = true;
@@ -835,9 +855,9 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       }
     }
 
-    // Track Act 2 rim light only during Act 2 while visible (zero PointLight cost in Act 3/4!)
+    // Track Act 2 rim light strictly via intensity (NEVER toggle light.visible — prevents shader recompilation!)
     const rimActive = isPlayingAct2 && root.visible;
-    if (rimLight.visible !== rimActive) rimLight.visible = rimActive;
+    rimLight.intensity = rimActive ? ACT2_RIM_INTENSITY : 0;
     if (rimActive && cameraPos) {
       const dx = root.position.x - cameraPos.x;
       const dz = root.position.z - cameraPos.z;
@@ -921,7 +941,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
     if (!isPlayingAct2 || !rigReady) {
       root.visible = false;
-      rimLight.visible = false;
+      rimLight.intensity = 0;
       globeGrabProgress = 0;
       propsRefs.setGlobeThreatPulse(0);
       return;
@@ -1001,7 +1021,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
         if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(0.95);
         if (callbacks.onGiftStolen) callbacks.onGiftStolen(getStereoPan(root.position.x));
         root.visible = false;
-        rimLight.visible = false;
+        rimLight.intensity = 0;
         scheduleNextAttack(gameTime, 1.2);
       }
       return;
@@ -1019,7 +1039,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
         state = 'dormant';
         globeGrabProgress = 0;
         root.visible = false;
-        rimLight.visible = false;
+        rimLight.intensity = 0;
         propsRefs.setGlobeThreatPulse(0);
         if (callbacks.onGlobeStolen) callbacks.onGlobeStolen();
       }
@@ -1035,7 +1055,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       if (timer <= 0) {
         // Immediate 1-hit dismissal into shadow!
         root.visible = false;
-        rimLight.visible = false;
+        rimLight.intensity = 0;
         if (actions.stalk) actions.stalk.timeScale = 1.25;
         scheduleNextAttack(gameTime, pendingBreatherBonus);
       }
@@ -1061,14 +1081,15 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     act3StartleTime = 0;
 
     root.visible = false;
-    rimLight.visible = false;
+    rimLight.intensity = 0;
     root.rotation.set(0, 0, 0);
-    rimLight.intensity = ACT2_RIM_INTENSITY;
     shadowMat.opacity = 0.75;
 
     if (splitData) {
       splitData.thiefHeadAttached.visible = true;
       splitData.neckStumpCap.visible = false;
+      splitData.severedHeadGroup.visible = false;
+      if (!splitData.severedHeadGroup.parent) scene.add(splitData.severedHeadGroup);
     }
     if (mixer) {
       mixer.stopAllAction();
@@ -1081,9 +1102,24 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     propsRefs.setGlobeThreatPulse(0);
   }
 
+  // Expose pre-allocated decapitation meshes for upfront behind-ENTER shader warmup
+  function setWarmupVisible(on) {
+    root.visible = on;
+    rimLight.intensity = on ? ACT2_RIM_INTENSITY : 0;
+    if (splitData) {
+      splitData.thiefHeadAttached.visible = true;
+      splitData.neckStumpCap.visible = on;
+      splitData.severedHeadGroup.visible = on;
+      if (on) {
+        splitData.severedHeadGroup.position.set(0.35, 1.0, -1.6);
+      }
+    }
+  }
+
   return {
     preloadPromise,
     root,
+    setWarmupVisible,
     raycastHit,
     onShotHit,
     spawnAct3BehindTree,

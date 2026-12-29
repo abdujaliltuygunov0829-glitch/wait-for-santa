@@ -227,12 +227,29 @@ let stageBPromise = null;
 let stageAData = null;
 let stageBData = null;
 
+const TOTAL_MODEL_FILES = 10; // 4 Stage A (Thief) + 6 Stage B (Santa + axe)
+let loadedModelFiles = 0;
+let progressListener = null;
+
+export function setModelLoadProgressListener(fn) {
+  progressListener = fn;
+}
+
+function notifyFileLoaded() {
+  loadedModelFiles = Math.min(TOTAL_MODEL_FILES, loadedModelFiles + 1);
+  if (progressListener) progressListener(loadedModelFiles, TOTAL_MODEL_FILES);
+}
+
 async function loadFBXFile(filename) {
-  return fbxLoader.loadAsync(modelUrl(filename));
+  const res = await fbxLoader.loadAsync(modelUrl(filename));
+  notifyFileLoaded();
+  return res;
 }
 
 async function loadGLBFile(filename) {
-  return gltfLoader.loadAsync(modelUrl(filename));
+  const res = await gltfLoader.loadAsync(modelUrl(filename));
+  notifyFileLoaded();
+  return res;
 }
 
 export function loadStageA() {

@@ -518,4 +518,34 @@ body.is-touch-device #touch-controls:not(.hidden) {
 
 .primary-btn:disabled { opacity: 0.55; cursor: wait; }
 .primary-btn:hover:not(:disabled) { background: rgba(34, 52, 74, 0.88); border-color: rgba(196, 224, 252, 0.85); }
+
+#load-progress-wrap {
+  width: min(280px, 76vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+#load-progress-label {
+  font-size: 0.74rem;
+  letter-spacing: 0.14em;
+  color: rgba(196, 222, 248, 0.78);
+}
+
+#load-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(156, 197, 242, 0.18);
+  overflow: hidden;
+}
+
+#load-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #6fa8dc 0%, #cce8ff 100%);
+  transition: width 0.16s ease;
+}
+
 .hidden { display: none !important; }

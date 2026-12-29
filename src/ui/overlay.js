@@ -1,6 +1,9 @@
 export function createOverlay(onEnter, onReplay) {
   const startScreen = document.getElementById('start-screen');
   const enterBtn = document.getElementById('enter-btn');
+  const loadProgressWrap = document.getElementById('load-progress-wrap');
+  const loadProgressLabel = document.getElementById('load-progress-label');
+  const loadProgressBar = document.getElementById('load-progress-bar');
   const endScreen = document.getElementById('end-screen');
   const endTitle = document.getElementById('end-title');
   const endSubtitle = document.getElementById('end-subtitle');
@@ -43,7 +46,15 @@ export function createOverlay(onEnter, onReplay) {
   replayBtn.addEventListener('touchend', handleReplay, { passive: false });
   replayBtn.addEventListener('click', handleReplay);
 
+  function setLoadProgress(percent, text) {
+    const p = Math.max(0, Math.min(100, Math.round(percent)));
+    if (loadProgressBar) loadProgressBar.style.width = `${p}%`;
+    if (loadProgressLabel) loadProgressLabel.textContent = text || `Loading assets... ${p}%`;
+  }
+
   function setEnterReady() {
+    setLoadProgress(100, 'Ready');
+    if (loadProgressWrap) loadProgressWrap.classList.add('hidden');
     enterBtn.disabled = false;
     enterBtn.textContent = 'ENTER';
   }
@@ -154,6 +165,7 @@ export function createOverlay(onEnter, onReplay) {
   }
 
   return {
+    setLoadProgress,
     setEnterReady,
     hideStart,
     setReticleVisible,

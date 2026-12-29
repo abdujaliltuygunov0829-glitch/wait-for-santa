@@ -107,7 +107,8 @@ export function createPhysicsWorld(scene) {
     }
   }
 
-  // Spawn a fast 3D physics snowball from sniper muzzle toward target direction
+  // Spawn a fast 3D physics snowball from sniper muzzle (strictly capped at max 6 active/settled, 3s lifetime!)
+  const MAX_SNOWBALLS = 6;
   const snowballGeo = new THREE.SphereGeometry(0.052, 10, 8);
   const snowballVisualMat = new THREE.MeshStandardMaterial({
     color: '#eef8ff',
@@ -117,6 +118,15 @@ export function createPhysicsWorld(scene) {
   });
 
   function spawnSnowball(startPos, velocityVec, onCollide) {
+    const existingBalls = dynamicPairs.filter((p) => p.tag === 'snowball');
+    if (existingBalls.length >= MAX_SNOWBALLS) {
+      existingBalls.sort((a, b) => b.life - a.life);
+      const excess = existingBalls.length - MAX_SNOWBALLS + 1;
+      for (let i = 0; i < excess && i < existingBalls.length; i++) {
+        removeEntry(existingBalls[i]);
+      }
+    }
+
     const mesh = new THREE.Mesh(snowballGeo, snowballVisualMat);
     mesh.position.copy(startPos);
     scene.add(mesh);
@@ -133,7 +143,7 @@ export function createPhysicsWorld(scene) {
 
     return registerDynamic(mesh, body, {
       tag: 'snowball',
-      maxLife: 1.6,
+      maxLife: 3.0,
       removeMeshOnExpire: true,
       onCollide
     });
@@ -238,19 +248,33 @@ export function createPhysicsWorld(scene) {
     }
   }
 
-  // Spawn ~12-16 chunkier wood plank/splinter rigid bodies scattering inward along the busted doorway threshold
+  // Pre-allocated shared unit BoxGeometry + materials for wood planks/splinters (strictly capped at max 10!)
+  const MAX_SPLINTERS = 10;
+  const splinterUnitGeo = new THREE.BoxGeometry(1, 1, 1);
   const splinterMat = new THREE.MeshStandardMaterial({ color: '#4c321f', roughness: 0.84 });
   const plankDarkMat = new THREE.MeshStandardMaterial({ color: '#352113', roughness: 0.88 });
-  function spawnDoorSplinters(doorCenterPos, count = 15) {
-    for (let i = 0; i < count; i++) {
-      const isChunkyPlank = i < 6;
-      const len = isChunkyPlank ? 0.34 + Math.random() * 0.34 : 0.18 + Math.random() * 0.24;
-      const h = isChunkyPlank ? 0.036 + Math.random() * 0.022 : 0.022;
-      const w = isChunkyPlank ? 0.075 + Math.random() * 0.055 : 0.032 + Math.random() * 0.035;
+
+  function spawnDoorSplinters(doorCenterPos, count = 10) {
+    const spawnCount = Math.min(count, MAX_SPLINTERS);
+    const existingSplinters = dynamicPairs.filter((p) => p.tag === 'splinter');
+    const excess = existingSplinters.length + spawnCount - MAX_SPLINTERS;
+    if (excess > 0) {
+      existingSplinters.sort((a, b) => b.life - a.life);
+      for (let i = 0; i < excess && i < existingSplinters.length; i++) {
+        removeEntry(existingSplinters[i]);
+      }
+    }
+
+    for (let i = 0; i < spawnCount; i++) {
+      const isChunkyPlank = i < 5;
+      const len = isChunkyPlank ? 0.34 + Math.random() * 0.32 : 0.18 + Math.random() * 0.24;
+      const h = isChunkyPlank ? 0.036 + Math.random() * 0.020 : 0.022;
+      const w = isChunkyPlank ? 0.075 + Math.random() * 0.050 : 0.034 + Math.random() * 0.032;
       const m = new THREE.Mesh(
-        new THREE.BoxGeometry(len, h, w),
+        splinterUnitGeo,
         i % 2 === 0 ? splinterMat : plankDarkMat
       );
+      m.scale.set(len, h, w);
       m.castShadow = isChunkyPlank;
       m.receiveShadow = true;
       m.position.copy(doorCenterPos);
@@ -259,8 +283,10 @@ export function createPhysicsWorld(scene) {
       const body = new CANNON.Body({
         mass: isChunkyPlank ? 0.48 : 0.22,
         material: coalMat,
-        linearDamping: 0.24,
-        angularDamping: 0.28,
+        linearDamping: 0.28,
+        angularDamping: 0.32,
+        sleepSpeedLimit: 0.14,
+        sleepTimeLimit: 0.65,
         shape: new CANNON.Box(new CANNON.Vec3(len * 0.5, h * 0.5, w * 0.5))
       });
       body.position.set(
@@ -278,14 +304,16 @@ export function createPhysicsWorld(scene) {
         (Math.random() - 0.5) * 12,
         (Math.random() - 0.5) * 12
       );
-      registerDynamic(m, body, { tag: 'splinter', maxLife: 22, removeMeshOnExpire: true });
+      registerDynamic(m, body, { tag: 'splinter', maxLife: 9.0, removeMeshOnExpire: true });
     }
   }
 
   // Spawn the severed Thief Head as a live cannon-es physics rigid body spinning & rolling across floorboards!
+  // Uses removeMeshOnExpire: false because severedHeadGroup is pre-allocated & reused across replays!
   function spawnSeveredHead(headMesh, startWorldPos, launchVel, radius = 0.16) {
     headMesh.position.copy(startWorldPos);
-    scene.add(headMesh);
+    headMesh.visible = true;
+    if (!headMesh.parent) scene.add(headMesh);
 
     const body = new CANNON.Body({
       mass: 2.2,
@@ -298,15 +326,43 @@ export function createPhysicsWorld(scene) {
     body.velocity.set(launchVel.x, launchVel.y, launchVel.z);
     body.angularVelocity.set(8.5, -11.5, 13.0);
 
-    return registerDynamic(headMesh, body, { tag: 'severed_head', maxLife: 30, removeMeshOnExpire: true });
+    return registerDynamic(headMesh, body, { tag: 'severed_head', maxLife: 30, removeMeshOnExpire: false });
+  }
+
+  // Pre-created warmup meshes (snowball, coal, both splinter materials) compiled behind ENTER screen!
+  const warmupGroup = new THREE.Group();
+  warmupGroup.name = 'PhysicsWarmupMeshes';
+  const wuBall = new THREE.Mesh(snowballGeo, snowballVisualMat);
+  wuBall.position.set(-0.2, 0.9, -1.6);
+  const wuCoal = new THREE.Mesh(coalGeo, coalVisualMat);
+  wuCoal.position.set(0.0, 0.9, -1.6);
+  const wuSplint1 = new THREE.Mesh(splinterUnitGeo, splinterMat);
+  wuSplint1.scale.set(0.25, 0.03, 0.06);
+  wuSplint1.position.set(0.2, 0.9, -1.6);
+  const wuSplint2 = new THREE.Mesh(splinterUnitGeo, plankDarkMat);
+  wuSplint2.scale.set(0.25, 0.03, 0.06);
+  wuSplint2.position.set(0.35, 0.9, -1.6);
+  warmupGroup.add(wuBall, wuCoal, wuSplint1, wuSplint2);
+  warmupGroup.visible = false;
+  scene.add(warmupGroup);
+
+  function setWarmupVisible(on) {
+    warmupGroup.visible = on;
   }
 
   function step(dt) {
-    world.step(1 / 60, dt, 3);
+    // Strictly max 2 physics substeps per frame to prevent GC/OS hitch spiral-of-death!
+    const clampedDt = Math.min(dt, 0.05);
+    world.step(1 / 60, clampedDt, 2);
 
     for (let i = dynamicPairs.length - 1; i >= 0; i--) {
       const p = dynamicPairs[i];
-      p.life += dt;
+      p.life += clampedDt;
+      // Clean up settled splinters once they've rested > 3.5s or tumbled off-screen
+      if (p.tag === 'splinter' && (p.body.position.y < -1 || (p.life > 3.5 && p.body.velocity.lengthSquared() < 0.02))) {
+        removeEntry(p);
+        continue;
+      }
       if (p.life >= p.maxLife) {
         removeEntry(p);
         continue;
@@ -359,6 +415,7 @@ export function createPhysicsWorld(scene) {
     spawnSeveredHead,
     removeEntry,
     step,
+    setWarmupVisible,
     setDebugVisible,
     clearTransientBodies,
     getBodyCount
