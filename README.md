@@ -31,3 +31,8 @@ npm run build
 ```
 
 Static output is emitted to `dist/` with relative asset paths (`base: './'`).
+
+## Credits
+
+- **Bloody Axe 3D Model (`public/models/axe.glb`):** ["Bloody AXE"](https://sketchfab.com/3d-models/bloody-axe-e01f8fbf66614755bf93f41b34339c80) by [uday](https://sketchfab.com/udayjeet) on Sketchfab, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Character Rigging & Animations:** Auto-rigged and animated with [Adobe Mixamo](https://www.mixamo.com/).
