@@ -97,6 +97,7 @@ export function createAudioEngine() {
 
   let inDeadSilence = false;
   let clockStopped = false;
+  let pausedForBackground = false;
   let nextTickTime = 0;
   let tickAccent = false;
   let nextDoorCreakTimer = 11;
@@ -135,7 +136,7 @@ export function createAudioEngine() {
   }
 
   function resumeIfNeeded() {
-    if (!ctx) return;
+    if (!ctx || pausedForBackground) return;
     if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       try {
         const p = ctx.resume();
@@ -143,6 +144,23 @@ export function createAudioEngine() {
       } catch (_) {}
     }
     syncUnlockBadge();
+  }
+
+  function suspendForBackground() {
+    pausedForBackground = true;
+    if (ctx && ctx.state === 'running') {
+      try {
+        const p = ctx.suspend();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  function resumeFromBackground() {
+    pausedForBackground = false;
+    claimIOSMediaChannel();
+    resumeIfNeeded();
+    playSilentUnlockPulse();
   }
 
   function bindRecoveryListenersOnce() {
@@ -635,6 +653,8 @@ export function createAudioEngine() {
   return {
     prefetchAll,
     unlock,
+    suspendForBackground,
+    resumeFromBackground,
     update,
     reset,
     playPowerOut,

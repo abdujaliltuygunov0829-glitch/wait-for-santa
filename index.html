@@ -3,8 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#030508" />
+  <meta name="theme-color" content="#0d0f14" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Wait for Santa" />
   <title>WAIT FOR SANTA</title>
+  <meta name="description" content="Protect the gifts. Guard the globe. A real-time 3D psychological horror browser game." />
+
+  <!-- Icons & PWA Manifest (subpath-safe relative paths) -->
+  <link rel="icon" type="image/png" href="./favicon.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+
+  <!-- Open Graph & Twitter Metadata -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="WAIT FOR SANTA" />
+  <meta property="og:description" content="Protect the gifts. Guard the globe. Survive 90 seconds inside your pillow fort." />
+  <meta property="og:url" content="https://abdujaliltuygunov0829-glitch.github.io/wait-for-santa/" />
+  <meta property="og:image" content="https://abdujaliltuygunov0829-glitch.github.io/wait-for-santa/apple-touch-icon.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="WAIT FOR SANTA" />
+  <meta name="twitter:description" content="Protect the gifts. Guard the globe. Survive 90 seconds inside your pillow fort." />
+  <meta name="twitter:image" content="https://abdujaliltuygunov0829-glitch.github.io/wait-for-santa/apple-touch-icon.png" />
+
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -36,8 +58,10 @@
       <span class="hm-arm hm-br"></span>
     </div>
 
-    <!-- Subtle Muted-Speaker Recovery Pill (WebView audio fallback) -->
-    <button id="audio-unlock-btn" class="hidden" type="button" aria-label="Enable Audio">
+    <!-- Corner Utility Buttons (safe-area padded) -->
+    <button id="fullscreen-btn" class="corner-pill hidden" type="button" aria-label="Enter Fullscreen">⛶</button>
+
+    <button id="audio-unlock-btn" class="corner-pill hidden" type="button" aria-label="Enable Audio">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
         <line x1="23" y1="9" x2="17" y2="15"></line>
@@ -48,7 +72,7 @@
     <!-- Optional Dev Debug Counter (D key only) -->
     <div id="debug-hud" class="hidden" aria-hidden="true"></div>
 
-    <!-- Subtle Stage B Climax Preload Spinner (only shown if jumping straight to t=85 before background load finishes) -->
+    <!-- Subtle Stage B Climax Preload Spinner -->
     <div id="stageb-spinner" class="hidden" aria-hidden="true">
       <span class="stageb-ring"></span>
     </div>
@@ -85,22 +109,58 @@
     <!-- Pure Black Slam Screen -->
     <div id="blackout-cut" class="hidden" aria-hidden="true"></div>
 
+    <!-- Non-Blocking Mobile Portrait Nudge (dismissible via Play anyway) -->
+    <div id="rotate-nudge" class="hidden" role="status" aria-live="polite">
+      <span class="rotate-text">Rotate phone for landscape</span>
+      <button id="rotate-dismiss-btn" class="mini-pill-btn" type="button">Play anyway</button>
+    </div>
+
+    <!-- Safe Resume Overlay (shown after app switch / incoming call via visibilitychange) -->
+    <div id="pause-overlay" class="overlay-screen hidden" aria-live="assertive">
+      <div class="overlay-card">
+        <h2 class="pause-title">PAUSED</h2>
+        <p class="subtitle">Tap below to return to the living room.</p>
+        <button id="resume-btn" class="primary-btn" type="button">TAP TO RESUME</button>
+      </div>
+    </div>
+
     <!-- Minimal Start Screen -->
     <div id="start-screen" class="overlay-screen">
       <div class="overlay-card">
+        <img id="title-logo" class="title-logo" src="./logo.png" alt="Wait for Santa" draggable="false" />
         <h1 class="title">WAIT FOR SANTA</h1>
         <p class="subtitle">Protect the gifts. Guard the globe.</p>
+
         <div id="load-progress-wrap" aria-live="polite">
           <div id="load-progress-label">Loading assets... 0%</div>
           <div id="load-progress-track"><div id="load-progress-bar"></div></div>
+          <div id="load-wifi-hint" class="micro-hint hidden">Best on Wi-Fi • ~10 MB</div>
         </div>
-        <button id="enter-btn" class="primary-btn" type="button" disabled>LOADING...</button>
+
+        <div class="start-actions">
+          <button id="enter-btn" class="primary-btn" type="button" disabled>LOADING...</button>
+          <button id="enter-window-btn" class="secondary-link-btn hidden" type="button" disabled>Play in window</button>
+        </div>
+
+        <!-- Mobile-only non-blocking hints (strictly hidden on desktop) -->
+        <div id="mobile-hints" class="mobile-hints hidden">
+          <div id="ios-fs-hint" class="hint-chip hidden">
+            <span>For true fullscreen on iPhone: <strong>Share → Add to Home Screen</strong> (or hide Safari's toolbar).</span>
+            <button class="hint-close" type="button" data-dismiss="ios-fs-hint" aria-label="Dismiss">×</button>
+          </div>
+          <div id="webview-hint" class="hint-chip hidden">
+            <span>Opened inside an app? Open in Safari/Chrome for smoother performance &amp; fullscreen.</span>
+            <button class="hint-close" type="button" data-dismiss="webview-hint" aria-label="Dismiss">×</button>
+          </div>
+          <div id="mobile-audio-hint" class="micro-hint">Headphones recommended • Unmute phone</div>
+        </div>
       </div>
     </div>
 
     <!-- Ending Screen -->
     <div id="end-screen" class="overlay-screen hidden" aria-live="assertive">
       <div class="overlay-card">
+        <img id="end-logo" class="end-logo" src="./logo.png" alt="Wait for Santa" draggable="false" />
         <h1 id="end-title" class="title"></h1>
         <p id="end-subtitle" class="subtitle"></p>
         <button id="replay-btn" class="primary-btn" type="button">PLAY AGAIN</button>

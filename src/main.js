@@ -53,8 +53,10 @@ let gameState = 'start'; // 'start' | 'playing' | 'climax' | 'ended'
 let assetsReady = false;
 let runStartMs = 0;
 let pausedAtMs = null;
+let isPausedByVisibility = false;
 let gameTime = 0;
 let hitStopUntilMs = 0;
+let wakeLockSentinel = null;
 
 let blackoutTriggered = false;
 let sootBurstTriggered = false;
@@ -152,11 +154,36 @@ const santa = createSantaClimax(scene, {
   },
   onShowTrueEnding: () => {
     gameState = 'ended';
+    releaseWakeLock();
     overlay.showTrueEnding();
   }
 });
 
-const overlay = createOverlay(startGame, replayGame);
+const overlay = createOverlay(startGame, replayGame, resumeFromVisibilityPause);
+
+// =========================================================================
+// SCREEN WAKE LOCK (Prevents mobile auto-dimming during quiet 90s waits!)
+// =========================================================================
+async function requestWakeLock() {
+  if (typeof navigator === 'undefined' || !navigator.wakeLock || wakeLockSentinel) return;
+  try {
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+    });
+  } catch (_) {}
+}
+
+function releaseWakeLock() {
+  if (!wakeLockSentinel) return;
+  try {
+    wakeLockSentinel.release().catch(() => {});
+  } catch (_) {}
+  wakeLockSentinel = null;
+}
+
+window.addEventListener('pagehide', releaseWakeLock);
+window.addEventListener('beforeunload', releaseWakeLock);
 
 // =========================================================================
 // UPFRONT FULL PRELOAD (SFX + Stage A + Stage B) & SINGLE WARMUP RENDER BEHIND ENTER
@@ -347,6 +374,8 @@ function setWallClockTo(targetSec) {
 function startGame(opts = {}) {
   if (!assetsReady) return;
   audio.unlock();
+  audio.resumeFromBackground();
+  requestWakeLock();
   overlay.hideStart();
   overlay.hideEnding();
   beginRun(urlStartTime, !opts.isTouch);
@@ -354,13 +383,34 @@ function startGame(opts = {}) {
 
 function replayGame(opts = {}) {
   audio.unlock();
+  audio.resumeFromBackground();
+  requestWakeLock();
   overlay.hideEnding();
   beginRun(0, !opts.isTouch);
+}
+
+function resumeFromVisibilityPause() {
+  if (!isPausedByVisibility) return;
+  isPausedByVisibility = false;
+  if (pausedAtMs !== null) {
+    runStartMs += performance.now() - pausedAtMs;
+    pausedAtMs = null;
+  }
+  lastFrameMs = performance.now();
+  overlay.hidePauseOverlay();
+  audio.unlock();
+  audio.resumeFromBackground();
+  requestWakeLock();
+  if (gameState === 'playing') {
+    playerCam.setEnabled(true);
+    overlay.setGameplayFullscreenPrompt(true);
+  }
 }
 
 function beginRun(startAtSec = 0, tryPointerLock = true) {
   gameState = 'playing';
   pausedAtMs = null;
+  isPausedByVisibility = false;
   hitStopUntilMs = 0;
   climaxTriggered = false;
   activeSnowballs.length = 0;
@@ -382,6 +432,7 @@ function beginRun(startAtSec = 0, tryPointerLock = true) {
   overlay.setThreatHud(false);
   overlay.setReticleVisible(true);
   overlay.setReticleOnTarget(false);
+  overlay.setGameplayFullscreenPrompt(true);
   gun.setHudVisible(true);
   playerCam.setEnabled(true);
   if (tryPointerLock) {
@@ -392,9 +443,13 @@ function beginRun(startAtSec = 0, tryPointerLock = true) {
 function triggerFailureEnding() {
   if (gameState === 'ended') return;
   gameState = 'ended';
+  isPausedByVisibility = false;
+  pausedAtMs = null;
+  releaseWakeLock();
   playerCam.setEnabled(false);
   gun.setHudVisible(false);
   overlay.setThreatHud(false);
+  overlay.setGameplayFullscreenPrompt(false);
   audio.cutRoarAndAllSound();
   overlay.showFailedEnding();
 }
@@ -406,6 +461,7 @@ async function triggerClimax() {
 
   overlay.setReticleVisible(false);
   overlay.setThreatHud(false);
+  overlay.setGameplayFullscreenPrompt(false);
   gun.setHudVisible(false);
   playerCam.setEnabled(false); // keeps camera updating via cinematic look-at without combat inputs
 
@@ -423,12 +479,18 @@ async function triggerClimax() {
   santa.start();
 }
 
+// Safe pause on app switch / incoming call (visibilitychange only — never distracting desktop blur!)
 document.addEventListener('visibilitychange', () => {
-  if (gameState !== 'playing') return;
-  if (document.hidden) pausedAtMs = performance.now();
-  else if (pausedAtMs !== null) {
-    runStartMs += performance.now() - pausedAtMs;
-    pausedAtMs = null;
+  if (gameState !== 'playing' && gameState !== 'climax') return;
+  if (document.hidden) {
+    if (!isPausedByVisibility) {
+      isPausedByVisibility = true;
+      pausedAtMs = performance.now();
+      audio.suspendForBackground();
+      if (gameState === 'playing') playerCam.setEnabled(false);
+    }
+  } else if (isPausedByVisibility) {
+    overlay.showPauseOverlay();
   }
 });
 
@@ -456,10 +518,26 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  playerCam.handleResize();
+// Dynamic toolbar & orientation viewport sync (resize + orientationchange + visualViewport.resize)
+function handleViewportResize() {
+  const vw = Math.max(1, Math.round(window.visualViewport ? window.visualViewport.width : window.innerWidth));
+  const vh = Math.max(1, Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight));
+  renderer.setSize(vw, vh, false);
+  playerCam.camera.aspect = vw / vh;
+  playerCam.camera.updateProjectionMatrix();
+  overlay.syncOrientationNudge();
+  overlay.syncFullscreenButton();
+}
+
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => {
+  handleViewportResize();
+  setTimeout(handleViewportResize, 180);
 });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', handleViewportResize);
+}
+handleViewportResize();
 
 // =========================================================================
 // MAIN 3D ANIMATION, PHYSICS LOOP & BUILT-IN HITCH PROFILER (D KEY ONLY)
@@ -480,6 +558,13 @@ let avgRenderMs = 0;
 
 function animate(nowMs) {
   requestAnimationFrame(animate);
+
+  // Freeze simulation cleanly while paused via visibilitychange (app switch / incoming call)
+  if (isPausedByVisibility) {
+    lastFrameMs = nowMs;
+    renderer.render(scene, playerCam.camera);
+    return;
+  }
 
   const frameStartMs = performance.now();
   const rawFrameMs = Math.max(0.1, nowMs - lastFrameMs);
@@ -654,13 +739,15 @@ function animate(nowMs) {
     fpsAccum = 0;
     fpsFrames = 0;
 
-    if (gameState === 'playing' && gameTime > 5.0 && currentFps < 30 && activePixelRatio > 0.85) {
+    const lowThreshold = isCoarseTouch ? 28 : 30;
+    const minDpr = isCoarseTouch ? 1.0 : 0.85;
+    if (gameState === 'playing' && gameTime > 5.0 && currentFps < lowThreshold && activePixelRatio > minDpr) {
       lowFpsStreak++;
       if (lowFpsStreak >= 4) {
         lowFpsStreak = 0;
-        activePixelRatio = Math.max(0.85, +(activePixelRatio - 0.15).toFixed(2));
+        activePixelRatio = Math.max(minDpr, +(activePixelRatio - 0.15).toFixed(2));
         renderer.setPixelRatio(activePixelRatio);
-        renderer.setSize(window.innerWidth, window.innerHeight);
+        handleViewportResize();
       }
     } else {
       lowFpsStreak = 0;
