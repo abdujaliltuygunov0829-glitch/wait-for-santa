@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
-const TEX_BASE = './assets/textures/';
+const TEX_BASE = `${import.meta.env.BASE_URL}assets/textures/`;
 
 function loadTiledTexture(loader, filename, rx, ry) {
   const tex = loader.load(`${TEX_BASE}${filename}`);

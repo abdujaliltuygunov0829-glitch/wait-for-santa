@@ -133,6 +133,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       isAct3Silence,
       isAct4,
       zombieFacePos,
+      cameraPos,
       underLightStrength = 1.0
     } = phaseInfo;
 
@@ -276,22 +277,31 @@ export function createLighting(scene, roomRefs, propsRefs) {
       return;
     }
 
-    // ACT 4 GRIN & ZOMBIE LUNGE: Cold pale-blue upward under-light (#a8d4ff) fades ON onto Santa's face!
+    // ACT 4 GRIN & ZOMBIE LUNGE: Harsh cold pale-blue upward under-light (#a8d4ff) fades ON beneath Santa's chin!
     if (isAct4) {
       warmLamp.intensity = 0;
       warmHearth.intensity = 0;
       treeRgbLights.forEach((l) => (l.intensity = 0));
       propsRefs.setTreeLightsActive(false, gameTime, 0);
 
-      hemi.intensity = 0.26;
-      heroShadowSpot.intensity = 26;
-      doorwayFlood.intensity = 8;
-      doorShaft.mat.opacity = 0.14;
+      hemi.intensity = 0.24;
+      heroShadowSpot.intensity = 22;
+      doorwayFlood.intensity = 6.5;
+      doorShaft.mat.opacity = 0.12;
 
       if (zombieFacePos) {
-        zombieUnderLight.position.set(zombieFacePos.x, zombieFacePos.y - 0.34, zombieFacePos.z + 0.46);
+        let ox = 0;
+        let oz = 0.44;
+        if (cameraPos) {
+          const dx = cameraPos.x - zombieFacePos.x;
+          const dz = cameraPos.z - zombieFacePos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          ox = (dx / d) * 0.46;
+          oz = (dz / d) * 0.46;
+        }
+        zombieUnderLight.position.set(zombieFacePos.x + ox, zombieFacePos.y - 0.30, zombieFacePos.z + oz);
       }
-      zombieUnderLight.intensity = 10.5 * underLightStrength;
+      zombieUnderLight.intensity = 14.5 * underLightStrength;
     }
   }
 

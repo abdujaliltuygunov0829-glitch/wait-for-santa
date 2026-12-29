@@ -21,7 +21,7 @@ export function createPhysicsWorld(scene) {
   world.addContactMaterial(new CANNON.ContactMaterial(floorMat, giftMat, { friction: 0.42, restitution: 0.18 }));
   world.addContactMaterial(new CANNON.ContactMaterial(giftMat, giftMat, { friction: 0.35, restitution: 0.25 }));
   world.addContactMaterial(new CANNON.ContactMaterial(floorMat, coalMat, { friction: 0.45, restitution: 0.42 }));
-  world.addContactMaterial(new CANNON.ContactMaterial(floorMat, headMat, { friction: 0.36, restitution: 0.46 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(floorMat, headMat, { friction: 0.55, restitution: 0.38 }));
   world.addContactMaterial(new CANNON.ContactMaterial(floorMat, ballMat, { friction: 0.2, restitution: 0.1 }));
 
   const dynamicPairs = []; // { mesh, body, tag, life, maxLife, onCollide, hitProcessed }
@@ -267,20 +267,20 @@ export function createPhysicsWorld(scene) {
   }
 
   // Spawn the severed Thief Head as a live cannon-es physics rigid body spinning & rolling across floorboards!
-  function spawnSeveredHead(headMesh, startWorldPos, launchVel) {
+  function spawnSeveredHead(headMesh, startWorldPos, launchVel, radius = 0.16) {
     headMesh.position.copy(startWorldPos);
     scene.add(headMesh);
 
     const body = new CANNON.Body({
       mass: 2.2,
       material: headMat,
-      linearDamping: 0.14,
-      angularDamping: 0.12,
-      shape: new CANNON.Sphere(0.18)
+      linearDamping: 0.18,
+      angularDamping: 0.22,
+      shape: new CANNON.Sphere(radius)
     });
     body.position.set(startWorldPos.x, startWorldPos.y, startWorldPos.z);
     body.velocity.set(launchVel.x, launchVel.y, launchVel.z);
-    body.angularVelocity.set(9.5, -12.0, 14.5);
+    body.angularVelocity.set(8.5, -11.5, 13.0);
 
     return registerDynamic(headMesh, body, { tag: 'severed_head', maxLife: 30, removeMeshOnExpire: true });
   }

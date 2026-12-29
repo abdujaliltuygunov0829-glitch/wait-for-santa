@@ -8,6 +8,7 @@ import { createPlayerCamera } from './player/camera.js';
 import { createSnowSniper } from './player/gun.js';
 import { createChimneyThief } from './entities/thief.js';
 import { createSantaClimax } from './entities/santa.js';
+import { getLoadStatus } from './entities/modelLoader.js';
 import { createAudioEngine } from './audio/audio.js';
 import { createOverlay } from './ui/overlay.js';
 
@@ -106,11 +107,11 @@ const santa = createSantaClimax(scene, {
     thief.startAct3Showcase();
   },
   onAxeChop: () => {
-    // Beat 3 (5.42s): THE DECAPITATION! Physically sever head into live cannon-es rolling rigid body!
+    // Beat 3 (~5.11s): THE DECAPITATION! Physically sever real sculpted Thief head into live cannon-es body!
     audio.playAxeThudAndSilence();
     thief.triggerDecapitation();
     playerCam.addShake(0.24);
-    hitStopUntilMs = performance.now() + 40;
+    hitStopUntilMs = performance.now() + 45;
   },
   onSilenceStart: () => {
     // Beat 4 (6.2s - 8.2s): 2.0s dead-silent relief pause (already silenced on axe chop)
@@ -121,11 +122,11 @@ const santa = createSantaClimax(scene, {
     playerCam.addShake(0.06);
   },
   onEvilLaughStart: () => {
-    // Beat 5 (8.60s - 11.80s): Trimmed 3.20s evil-laugh.mp3 with live AnalyserNode shudder sync!
+    // Beat 5 (8.58s - 11.80s): Trimmed evil-laugh.mp3 with live AnalyserNode bone shudder sync!
     audio.playEvilLaugh();
   },
   onZombieSnapAndLunge: () => {
-    // Beat 6 (11.8s): Laugh cuts mid-breath -> expression snaps to santa_zombie.jpg + zombie_roar + lunge!
+    // Beat 6 (11.8s): Laugh cuts mid-breath -> snap upright + zombie_roar + santa_lunge sprint!
     audio.playZombieRoar();
     playerCam.addShake(0.22);
   },
@@ -144,8 +145,12 @@ const santa = createSantaClimax(scene, {
 
 const overlay = createOverlay(startGame, replayGame);
 
-// Preload ALL 15 SFX clips + ALL 2K Thief sprites + Santa heroic/grin/zombie portraits before ENTER unlocks!
-Promise.all([audio.prefetchAll(), thief.preloadPromise, santa.preloadPromise]).then(() => {
+// Stage A (required before ENTER): All 15 SFX + real 3D Thief FBX rig & 3 clips (~2.8 MB)
+// If URL jumps straight near Act 3 (?t=85), kick off Stage B immediately in parallel too!
+if (urlStartTime >= 75) {
+  santa.ensureLoaded().catch(() => {});
+}
+Promise.all([audio.prefetchAll(), thief.preloadPromise]).then(() => {
   assetsReady = true;
   overlay.setEnterReady();
 });
@@ -267,6 +272,8 @@ function startGame(opts = {}) {
   audio.unlock();
   overlay.hideStart();
   overlay.hideEnding();
+  // Stage B: silently preload Santa FBX rig + 4 clips + axe.glb in background during Acts 1-2!
+  santa.ensureLoaded().catch(() => {});
   beginRun(urlStartTime, !opts.isTouch);
 }
 
@@ -296,6 +303,7 @@ function beginRun(startAtSec = 0, tryPointerLock = true) {
 
   setWallClockTo(startAtSec);
 
+  overlay.setStageBSpinner(false);
   overlay.setReticleVisible(true);
   overlay.setReticleOnTarget(false);
   gun.setHudVisible(true);
@@ -314,7 +322,7 @@ function triggerFailureEnding() {
   overlay.showFailedEnding();
 }
 
-function triggerClimax() {
+async function triggerClimax() {
   if (climaxTriggered) return;
   climaxTriggered = true;
   gameState = 'climax';
@@ -322,6 +330,18 @@ function triggerClimax() {
   overlay.setReticleVisible(false);
   gun.setHudVisible(false);
   playerCam.setEnabled(false); // keeps camera updating via cinematic look-at without combat inputs
+
+  // If player jumped straight to ?t=85 / key 9 before Stage B finished, show subtle spinner until ready
+  if (!santa.isLoaded()) {
+    overlay.setStageBSpinner(true);
+    try {
+      await santa.ensureLoaded();
+    } finally {
+      overlay.setStageBSpinner(false);
+    }
+    if (gameState !== 'climax') return; // in case user reset mid-wait
+  }
+
   santa.start();
 }
 
@@ -336,6 +356,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === '9') {
+    santa.ensureLoaded().catch(() => {});
     if (gameState === 'start' && assetsReady) {
       startGame();
       setWallClockTo(85.0);
@@ -386,7 +407,15 @@ function animate(nowMs) {
     fpsAccum = 0;
     fpsFrames = 0;
     if (debugEnabled) {
-      overlay.setDebugHud(true, `FPS: ${currentFps} | Bodies: ${physics.getBodyCount()} | t: ${gameTime.toFixed(1)}s`);
+      const st = getLoadStatus();
+      const td = thief.getDiagnostics();
+      const sd = santa.getDiagnostics();
+      overlay.setDebugHud(
+        true,
+        `FPS: ${currentFps} | Bodies: ${physics.getBodyCount()} | t: ${gameTime.toFixed(1)}s\n` +
+        `StageA: ${st.stageA} | StageB: ${st.stageB} | Thief split: ${td.headTris}/${td.bodyTris} tris\n` +
+        `Santa bones: RH=${sd.rightHand} | Head=${sd.head} | Neck=${sd.neck}`
+      );
     }
   }
 
@@ -466,6 +495,7 @@ function animate(nowMs) {
     isAct3Silence,
     isAct4,
     zombieFacePos: isAct4 ? santa.getFaceWorldPos() : null,
+    cameraPos: playerCam.camera.position,
     underLightStrength: isAct4 ? santa.getUnderLightStrength() : 0
   };
 

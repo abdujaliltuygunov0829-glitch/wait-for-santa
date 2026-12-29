@@ -4,22 +4,24 @@
 // - clock_tick PCM leading-silence trim strictly at playbackRate = 1.0
 // - thief_hiss: hit-only, gain 0.22, pitch 0.88-1.12, 4.5s cooldown + subtle lowpass variety
 
+const SFX_BASE = `${import.meta.env.BASE_URL}assets/sfx/`;
+
 export const SFX_FILES = {
-  axe_thud: './assets/sfx/axe_thud.mp3',
-  bone_crack: './assets/sfx/bone_crack.mp3',
-  clock_tick: './assets/sfx/clock_tick.mp3',
-  door_creak: './assets/sfx/door_creak.mp3',
-  door_smash: './assets/sfx/door_smash.mp3',
-  evil_laugh: './assets/sfx/evil-laugh.mp3',
-  floor_creak: './assets/sfx/floor_creak.mp3',
-  gun_pump: './assets/sfx/gun_pump.mp3',
-  hit_thwack: './assets/sfx/hit_thwack.mp3',
-  paper_rip: './assets/sfx/paper_rip.mp3',
-  power_out: './assets/sfx/power_out.mp3',
-  snow_shot: './assets/sfx/snow_shot.mp3',
-  thief_hiss: './assets/sfx/thief_hiss.mp3',
-  wind_loop: './assets/sfx/wind_loop.mp3',
-  zombie_roar: './assets/sfx/zombie_roar.mp3'
+  axe_thud: `${SFX_BASE}axe_thud.mp3`,
+  bone_crack: `${SFX_BASE}bone_crack.mp3`,
+  clock_tick: `${SFX_BASE}clock_tick.mp3`,
+  door_creak: `${SFX_BASE}door_creak.mp3`,
+  door_smash: `${SFX_BASE}door_smash.mp3`,
+  evil_laugh: `${SFX_BASE}evil-laugh.mp3`,
+  floor_creak: `${SFX_BASE}floor_creak.mp3`,
+  gun_pump: `${SFX_BASE}gun_pump.mp3`,
+  hit_thwack: `${SFX_BASE}hit_thwack.mp3`,
+  paper_rip: `${SFX_BASE}paper_rip.mp3`,
+  power_out: `${SFX_BASE}power_out.mp3`,
+  snow_shot: `${SFX_BASE}snow_shot.mp3`,
+  thief_hiss: `${SFX_BASE}thief_hiss.mp3`,
+  wind_loop: `${SFX_BASE}wind_loop.mp3`,
+  zombie_roar: `${SFX_BASE}zombie_roar.mp3`
 };
 
 const SILENT_WAV_DATA_URI =
@@ -410,15 +412,15 @@ export function createAudioEngine() {
   function playGunPump() { playCue('gun_pump', { volume: 0.88, bus: 'sfx' }); }
   function playHitThwack(pan = 0) { playCue('hit_thwack', { volume: 0.98, pan: pan * 0.45, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' }); }
 
-  // Tamed thief_hiss: strictly hit/retreat only, gain 0.22, pitch 0.88-1.12, 4.5s cooldown + lowpass variety
+  // Tamed thief_hiss: strictly confirmed hits only, gain 0.18, pitch 0.88-1.10, 6.0s cooldown + lowpass variety
   function playThiefHiss(pan = 0) {
     const nowMs = performance.now();
-    if (nowMs - lastHissMs < 4500) return;
+    if (nowMs - lastHissMs < 6000) return;
     lastHissMs = nowMs;
     playCue('thief_hiss', {
-      volume: 0.22,
+      volume: 0.18,
       pan,
-      rate: 0.88 + Math.random() * 0.24,
+      rate: 0.88 + Math.random() * 0.22,
       lowpassHz: 1500 + Math.random() * 1400,
       bus: 'sfx'
     });

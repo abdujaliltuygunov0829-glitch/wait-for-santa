@@ -9,3 +9,4 @@ Thumbs.db
 backup/
 tmp/
 .vscode/
+public/models/mixamo_upload/

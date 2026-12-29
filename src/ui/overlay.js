@@ -9,6 +9,7 @@ export function createOverlay(onEnter, onReplay) {
   const hitmarker = document.getElementById('hitmarker');
   const blackoutCut = document.getElementById('blackout-cut');
   const debugHud = document.getElementById('debug-hud');
+  const stageBSpinner = document.getElementById('stageb-spinner');
 
   let hitmarkerTimer = null;
   let reticleFireTimer = null;
@@ -91,6 +92,11 @@ export function createOverlay(onEnter, onReplay) {
     if (visible) debugHud.textContent = text;
   }
 
+  function setStageBSpinner(visible) {
+    if (!stageBSpinner) return;
+    stageBSpinner.classList.toggle('hidden', !visible);
+  }
+
   function clearTimers() {
     if (hitmarkerTimer) { clearTimeout(hitmarkerTimer); hitmarkerTimer = null; }
     if (reticleFireTimer) { clearTimeout(reticleFireTimer); reticleFireTimer = null; }
@@ -139,6 +145,7 @@ export function createOverlay(onEnter, onReplay) {
     setReticleReloading,
     setHardBlackout,
     setDebugHud,
+    setStageBSpinner,
     showFailedEnding,
     showTrueEnding,
     hideEnding

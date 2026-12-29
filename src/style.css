@@ -221,12 +221,38 @@ body.hide-cursor * {
   z-index: 32;
   padding: 5px 9px;
   font-family: monospace;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-line;
   color: #88ffc0;
-  background: rgba(5, 10, 14, 0.75);
+  background: rgba(5, 10, 14, 0.78);
   border: 1px solid rgba(120, 255, 180, 0.35);
   border-radius: 3px;
   pointer-events: none;
+}
+
+#stageb-spinner {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 5, 8, 0.38);
+  pointer-events: none;
+}
+
+.stageb-ring {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(185, 222, 255, 0.22);
+  border-top-color: rgba(214, 236, 255, 0.9);
+  animation: stagebSpin 0.8s linear infinite;
+}
+
+@keyframes stagebSpin {
+  to { transform: rotate(360deg); }
 }
 
 #ammo-dots {

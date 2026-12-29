@@ -6,7 +6,7 @@ import * as THREE from 'three';
 
 export function createParticles(scene) {
   const loader = new THREE.TextureLoader();
-  const snowTex = loader.load('./assets/textures/snowflake.jpg');
+  const snowTex = loader.load(`${import.meta.env.BASE_URL}assets/textures/snowflake.jpg`);
   snowTex.colorSpace = THREE.SRGBColorSpace;
 
   // 1. InstancedMesh exterior & doorway blizzard snowfall (1 draw call!)
@@ -127,6 +127,24 @@ export function createParticles(scene) {
     }
   }
 
+  // Tight grounded dark crimson-black mist & ash flecks at the severed neck seam (horror impact, not fireworks)
+  function spawnDecapitationMist(pos, count = 16) {
+    const palette = ['#3d070b', '#220608', '#141216', '#560b10'];
+    for (let i = 0; i < count; i++) {
+      spawnSpark(
+        pos,
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 1.65,
+          0.35 + Math.random() * 1.35,
+          (Math.random() - 0.5) * 1.65
+        ),
+        0.28 + Math.random() * 0.24,
+        0.85 + Math.random() * 0.55,
+        palette[i % palette.length]
+      );
+    }
+  }
+
   function update(dt, cameraQuat, phaseInfo) {
     const isBlizzard = phaseInfo.isAct3Heroic || phaseInfo.isAct3Silence || phaseInfo.isAct4;
     const speedMul = isBlizzard ? 2.6 : phaseInfo.isPhase3 ? 1.9 : phaseInfo.isPhase2 ? 1.45 : 1.0;
@@ -198,6 +216,7 @@ export function createParticles(scene) {
     spawnPineBurst,
     spawnGlassShatter,
     spawnSootBurst,
+    spawnDecapitationMist,
     update,
     reset
   };

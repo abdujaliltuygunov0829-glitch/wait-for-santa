@@ -1,221 +1,199 @@
-// Santa Entity — Tier 2 Zero-Primitive-Shape 2K Cutout & Unoccluded Grin/Zombie Reveal (v2-3d)
-// Strictly ZERO CylinderGeometry / SphereGeometry / ConeGeometry body meshes and ZERO occluding hood shells!
-// - Beats 1-4 (0.0-8.2s): Towering, grounded (y=0), soft-feathered 2K cutout derived from santa_heroic.jpg
-//   blending seamlessly into the blazing 3D smashed doorway backlight + axe-slash flash on chop!
-// - Beat 5 (8.2-11.8s): Unoccluded, camera-facing DoubleSide plane of santa_grin.jpeg (soft radial feather,
-//   zero square border, tilted ~16° sideways) shuddering in real time to AnalyserNode RMS of evil-laugh.mp3!
-// - Beat 6 (11.8-13.6s): Hard swap to unoccluded santa_zombie.jpg + upright snap + zombie_roar + lens lunge!
+// Real 3D Rigged Mixamo Zombie Santa + Attached Bloody Axe (axe.glb) + 15-Second Cinematic Climax
+// Strictly ZERO 2D cutout planes and ZERO primitive body shapes!
+// - Loads santa.fbx + santa_idle/walk/chop/lunge.fbx + axe.glb via Stage B background preload
+// - Auto-scales Santa to 1.88m with boots grounded at y = 0.00
+// - Attaches axe.glb to Santa's RightHand bone using verified handle grip (-0.83, -3.89, -0.38)
+//   and world-scale compensated 0.92m total length
+// - Runs the exact ~14.8s real-time 3D sequence: Heroic Door Smash -> Thief Showcase ->
+//   Stride & Axe Decapitation -> 2.0s Dead Silence -> Slow 180° Kira Head-Turn & Evil Laugh
+//   (with AnalyserNode bone shudder!) -> Snap Upright & Sprint Lunge -> Blackout -> True Ending.
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {
+  loadStageB,
+  normalizeMixamoRig,
+  resolveStandardBones,
+  sanitizeClipForRig
+} from './modelLoader.js';
 
-export async function loadSantaModel() {
-  try {
-    const res = await fetch('./models/santa.glb', { method: 'HEAD' });
-    if (!res.ok) return null;
-    const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync('./models/santa.glb');
-    return gltf.scene;
-  } catch (_) {
-    return null;
-  }
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const _parentWorldQ = new THREE.Quaternion();
+const _localAxis = new THREE.Vector3();
+const _deltaQ = new THREE.Quaternion();
+const _tmpV1 = new THREE.Vector3();
+const _tmpV2 = new THREE.Vector3();
+const _tmpQ1 = new THREE.Quaternion();
+
+// Rotates a bone around a world-space axis cleanly on top of AnimationMixer output (gimbal-free!)
+function applyWorldAxisTwist(bone, worldAxis, angleRad) {
+  if (!bone || !bone.parent || Math.abs(angleRad) < 1e-5) return;
+  bone.parent.updateMatrixWorld(true);
+  bone.parent.getWorldQuaternion(_parentWorldQ);
+  _localAxis.copy(worldAxis).applyQuaternion(_parentWorldQ.invert()).normalize();
+  _deltaQ.setFromAxisAngle(_localAxis, angleRad);
+  bone.quaternion.premultiply(_deltaQ);
+  bone.updateMatrixWorld(true);
 }
 
-function loadImage(src) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
+function wrapAnglePi(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function attachAxeToRightHand(axeGltf, rightHandBone) {
+  if (!axeGltf || !rightHandBone) return null;
+
+  const axeScene = axeGltf.scene;
+  axeScene.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.frustumCulled = false;
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (!m) return;
+        if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+        // Preserve embedded baseColor, normal, ao, metallicRoughness maps with crisp steel catchlight
+        if (typeof m.metalness === 'number') m.metalness = Math.min(0.85, Math.max(m.metalness, 0.25));
+        if (typeof m.roughness === 'number') m.roughness = Math.min(0.72, m.roughness);
+        m.needsUpdate = true;
+      });
+    }
   });
-}
 
-// Extracts Santa's towering backlit doorway silhouette from santa_heroic.jpg (cropping out the bottom downed body
-// and feathering outer doorway edges smoothly to alpha=0 so zero rectangular JPG edge sits over the 3D wallpaper!)
-function buildHeroicSantaCutout(img) {
-  if (!img) return null;
-  const w = 768;
-  const h = 1024;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const g = c.getContext('2d');
+  // Verified axe.glb geometry (after Node[0] -90deg X rotation):
+  //   handle along +Y, length = 17.09 raw units, cutting edge along +X, flat faces along +-Z,
+  //   lower-third clenched fist grip centered at (-0.83, -3.89, -0.38).
+  const axePivot = new THREE.Group();
+  axePivot.name = 'BloodyAxeHandPivot';
+  axeScene.position.set(0.83, 3.89, 0.38);
+  axePivot.add(axeScene);
 
-  // Crop cleanly around Santa's doorway silhouette + axe (x: 0.34..0.64, y: 0.16..0.76 — excludes downed body below boots!)
-  g.drawImage(
-    img,
-    img.naturalWidth * 0.34,
-    img.naturalHeight * 0.16,
-    img.naturalWidth * 0.30,
-    img.naturalHeight * 0.60,
-    0,
-    0,
-    w,
-    h
+  // Compute exact scale so total axe length = ~0.92m in world space regardless of rig scale!
+  rightHandBone.updateMatrixWorld(true);
+  const rhWorldScale = new THREE.Vector3(1, 1, 1);
+  rightHandBone.getWorldScale(rhWorldScale);
+  const parentScale = Math.max(0.001, (rhWorldScale.x + rhWorldScale.y + rhWorldScale.z) / 3);
+  const TARGET_AXE_METERS = 0.92;
+  const RAW_AXE_LENGTH = 17.09;
+  const axeScale = TARGET_AXE_METERS / (RAW_AXE_LENGTH * parentScale);
+  axePivot.scale.setScalar(axeScale);
+
+  // Orient axe in RightHand local frame:
+  //   +Y_axe (handle) -> +X_RH (pole/thumb grip direction — vertical in Iv Pole Walk, slashing in Chop!)
+  //   +X_axe (bloody cutting edge) -> +Y_RH (forward along knuckles / downward swing plane!)
+  //   +Z_axe (flat blade normal) -> -Z_RH (right-handed basis det = +1)
+  const handBasis = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 0, -1)
   );
+  axePivot.quaternion.setFromRotationMatrix(handBasis);
 
-  // Soft elliptical/vertical alpha feather around outer frame so doorway blizzard blends seamlessly into 3D room
-  g.globalCompositeOperation = 'destination-in';
-  const mask = g.createRadialGradient(w * 0.50, h * 0.48, w * 0.22, w * 0.50, h * 0.50, h * 0.49);
-  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
-  mask.addColorStop(0.68, 'rgba(255,255,255,0.92)');
-  mask.addColorStop(0.88, 'rgba(255,255,255,0.35)');
-  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
-  g.fillStyle = mask;
-  g.fillRect(0, 0, w, h);
+  // Seat handle center cleanly inside clenched palm (midpoint between wrist and RightHandMiddle1)
+  axePivot.position.set(0, 0.042, 0.014);
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-// Soft radial-feathered portrait texture for santa_grin.jpeg and santa_zombie.jpg (zero hard square card border!)
-function buildFeatheredPortraitTexture(img, crop) {
-  if (!img) return null;
-  const size = 1024;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const g = c.getContext('2d');
-
-  g.drawImage(
-    img,
-    img.naturalWidth * crop.x,
-    img.naturalHeight * crop.y,
-    img.naturalWidth * crop.w,
-    img.naturalHeight * crop.h,
-    0,
-    0,
-    size,
-    size
+  rightHandBone.add(axePivot);
+  console.info(
+    `[wait-for-santa] Attached axe.glb to ${rightHandBone.name}: parentScale=${parentScale.toFixed(4)}, axeScale=${axeScale.toFixed(5)} (~${TARGET_AXE_METERS}m world)`
   );
-
-  // Smooth radial alpha dissolve into dark shadows around the outer rim
-  g.globalCompositeOperation = 'destination-in';
-  const mask = g.createRadialGradient(size * 0.5, size * 0.48, size * 0.25, size * 0.5, size * 0.5, size * 0.495);
-  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
-  mask.addColorStop(0.66, 'rgba(255,255,255,0.96)');
-  mask.addColorStop(0.86, 'rgba(255,255,255,0.42)');
-  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
-  g.fillStyle = mask;
-  g.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createAxeSlashTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const g = c.getContext('2d');
-  g.strokeStyle = 'rgba(215, 244, 255, 0.92)';
-  g.lineWidth = 18;
-  g.lineCap = 'round';
-  g.shadowColor = '#9bd6ff';
-  g.shadowBlur = 24;
-  g.beginPath();
-  g.arc(128, 128, 92, -Math.PI * 0.72, Math.PI * 0.22);
-  g.stroke();
-  return new THREE.CanvasTexture(c);
+  return axePivot;
 }
 
 export function createSantaClimax(scene, callbacks = {}) {
   const root = new THREE.Group();
-  root.name = 'Santa2KClimax';
+  root.name = 'ZombieSanta3DRig';
   root.visible = false;
   scene.add(root);
 
-  let heroicTex = null;
-  let grinTex = null;
-  let zombieTex = null;
+  let rigRoot = null;
+  let bones = {};
+  let mixer = null;
+  let actions = {};
+  let activeAction = null;
+  let axePivot = null;
+  let rigReady = false;
+  let stageBPromise = null;
 
-  // =========================================================================
-  // 1. HEROIC BACKLIT CUTOUT PLANE (Beats 3 & 4: Stride, Axe Chop, 2.0s Silence)
-  //    Strictly ground-anchored at y = 0, ZERO primitive shapes!
-  // =========================================================================
-  const HEROIC_H = 2.42;
-  const HEROIC_W = HEROIC_H * 0.75;
-  const heroicMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#dceaff'),
-    transparent: true,
-    opacity: 1.0,
-    alphaTest: 0.03,
-    side: THREE.DoubleSide
-  });
-  const heroicPivot = new THREE.Group();
-  const heroicPlane = new THREE.Mesh(new THREE.PlaneGeometry(HEROIC_W, HEROIC_H), heroicMat);
-  heroicPlane.position.set(0, HEROIC_H * 0.5, 0);
-  heroicPivot.add(heroicPlane);
-  root.add(heroicPivot);
+  function ensureLoaded() {
+    if (stageBPromise) return stageBPromise;
+    stageBPromise = loadStageB().then(({ santaFbx, clips, axeGltf }) => {
+      const norm = normalizeMixamoRig(santaFbx, 1.88, {
+        label: 'ZombieSanta',
+        roughness: 0.84,
+        metalness: 0.04
+      });
+      rigRoot = norm.rigRoot;
+      root.add(rigRoot);
 
-  // Crisp downward icy-steel axe-slash flash on impact
-  const slashMat = new THREE.MeshBasicMaterial({
-    map: createAxeSlashTexture(),
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const slashPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), slashMat);
-  slashPlane.position.set(-0.35, 1.15, 0.22);
-  heroicPivot.add(slashPlane);
+      bones = resolveStandardBones(rigRoot, 'ZombieSanta');
+      if (bones.RightHand) {
+        axePivot = attachAxeToRightHand(axeGltf, bones.RightHand);
+      }
 
-  // =========================================================================
-  // 2. UNOCCLUDED CAMERA-FACING PORTRAIT PLANE (Beat 5: santa_grin.jpeg -> Beat 6: santa_zombie.jpg)
-  //    ZERO geometry in front of this plane! Uses MeshBasicMaterial + DoubleSide + lookAt(camera) every frame!
-  // =========================================================================
-  const portraitGroup = new THREE.Group();
-  portraitGroup.visible = false;
-  scene.add(portraitGroup);
+      mixer = new THREE.AnimationMixer(rigRoot);
+      const idleClip = sanitizeClipForRig(clips.idle, rigRoot, 'santa_idle', { lockRootXZ: true });
+      const walkClip = sanitizeClipForRig(clips.walk, rigRoot, 'santa_walk', { lockRootXZ: true });
+      const chopClip = sanitizeClipForRig(clips.chop, rigRoot, 'santa_chop', { lockRootXZ: true });
+      const lungeClip = sanitizeClipForRig(clips.lunge, rigRoot, 'santa_lunge', { lockRootXZ: true });
 
-  const portraitMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#b6d4f0'),
-    transparent: true,
-    opacity: 0.0,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const portraitPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 1.42), portraitMat);
-  portraitPlane.renderOrder = 10; // Strictly unobstructed in front of background geometry
-  portraitGroup.add(portraitPlane);
+      if (idleClip) {
+        actions.idle = mixer.clipAction(idleClip);
+        actions.idle.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      if (walkClip) {
+        actions.walk = mixer.clipAction(walkClip);
+        actions.walk.setLoop(THREE.LoopRepeat, Infinity);
+        actions.walk.timeScale = 1.32;
+      }
+      if (chopClip) {
+        actions.chop = mixer.clipAction(chopClip);
+        actions.chop.setLoop(THREE.LoopOnce, 1);
+        actions.chop.clampWhenFinished = true;
+        actions.chop.timeScale = 1.48; // 40% strike peak (~0.91s raw) hits ~0.61s after chop start!
+      }
+      if (lungeClip) {
+        actions.lunge = mixer.clipAction(lungeClip);
+        actions.lunge.setLoop(THREE.LoopRepeat, Infinity);
+        actions.lunge.timeScale = 1.25;
+      }
 
-  // Preload ALL 3 high-res plates (santa_heroic.jpg, santa_grin.jpeg, santa_zombie.jpg) before ENTER unlocks!
-  const preloadPromise = Promise.all([
-    loadImage('./assets/refs/santa_heroic.jpg'),
-    loadImage('./assets/refs/santa_grin.jpeg'),
-    loadImage('./assets/refs/santa_zombie.jpg')
-  ]).then(([hImg, gImg, zImg]) => {
-    heroicTex = buildHeroicSantaCutout(hImg);
-    if (heroicTex) {
-      heroicMat.map = heroicTex;
-      heroicMat.needsUpdate = true;
+      rigReady = true;
+      playAction('idle', 0, true);
+      return true;
+    });
+    return stageBPromise;
+  }
+
+  function playAction(name, fadeSec = 0.20, forceRestart = false) {
+    const next = actions[name];
+    if (!next) return;
+    if (activeAction === next && !forceRestart) return;
+
+    next.reset();
+    next.enabled = true;
+    next.setEffectiveWeight(1);
+    next.play();
+
+    if (activeAction && activeAction !== next && fadeSec > 0) {
+      activeAction.crossFadeTo(next, fadeSec, false);
+    } else if (activeAction && activeAction !== next) {
+      activeAction.stop();
     }
-    // Full dramatic wide-eyed grin framing from santa_grin.jpeg (1024x1024)
-    grinTex = buildFeatheredPortraitTexture(gImg, { x: 0.04, y: 0.04, w: 0.92, h: 0.92 });
-    // Tight terrifying close-up framing from santa_zombie.jpg (1920x1080)
-    zombieTex = buildFeatheredPortraitTexture(zImg, { x: 0.16, y: 0.04, w: 0.56, h: 0.92 });
-    if (grinTex) {
-      portraitMat.map = grinTex;
-      portraitMat.needsUpdate = true;
-    }
-  });
-
-  // Optional GLB drop-in hook
-  loadSantaModel().then((glb) => {
-    if (glb) root.add(glb);
-  });
+    activeAction = next;
+  }
 
   // =========================================================================
-  // ~14.8-SECOND DELIBERATE CINEMATIC ENDING TIMELINE
+  // ~14.8-SECOND REAL-TIME 3D CINEMATIC TIMELINE
   // =========================================================================
   let active = false;
   let seqTime = 0;
 
   let fDoorSmash = false;
   let fThiefShowcase = false;
+  let fWalkStarted = false;
+  let fChopStarted = false;
   let fAxeChop = false;
   let fSilence = false;
   let fBoneCrack = false;
@@ -225,47 +203,61 @@ export function createSantaClimax(scene, callbacks = {}) {
   let fTrueEnding = false;
 
   let underLightStrength = 0;
-  let slashTimer = 0;
+  let strobeLightMultiplier = 1.0;
 
-  const entryStart = new THREE.Vector3(4.65, 0, -1.05);
-  const chopPos = new THREE.Vector3(1.92, 0, -1.05);
-  const lungeStart = new THREE.Vector3();
-  const faceWorld = new THREE.Vector3();
+  // Spatial staging coordinates (right doorway at x=4.4, z=-1.05; Thief on rug at x=1.05, z=-1.05)
+  const thresholdPos = new THREE.Vector3(4.32, 0, -1.05);
+  const chopStandPos = new THREE.Vector3(1.88, 0, -1.05);
+  const lungeStartPos = new THREE.Vector3();
+  const faceWorldPos = new THREE.Vector3();
+
+  // Facing angles (Mixamo rig faces local +Z):
+  //   -PI/2 faces straight -X (from right doorway into the room toward Thief!)
+  //   -2.72 rad (~-156 deg) faces back-left/away toward the fallen Thief & rear wall so
+  //   Beat 5's ~150-175° over-the-shoulder twist turns directly onto the standing player camera!
+  const YAW_INTO_ROOM = -Math.PI * 0.5;
+  const YAW_SILENCE_AWAY = -2.92;
 
   function start() {
     active = true;
     seqTime = 0;
-    fDoorSmash = fThiefShowcase = fAxeChop = fSilence = fBoneCrack = fEvilLaugh = fZombieSnap = fCutBlack = fTrueEnding = false;
+    fDoorSmash = false;
+    fThiefShowcase = false;
+    fWalkStarted = false;
+    fChopStarted = false;
+    fAxeChop = false;
+    fSilence = false;
+    fBoneCrack = false;
+    fEvilLaugh = false;
+    fZombieSnap = false;
+    fCutBlack = false;
+    fTrueEnding = false;
+
     underLightStrength = 0;
-    slashTimer = 0;
+    strobeLightMultiplier = 1.0;
 
-    root.visible = false;
-    root.position.copy(entryStart);
-    heroicPlane.position.set(0, HEROIC_H * 0.5, 0);
-    heroicPlane.rotation.set(0, 0, 0);
-    heroicPlane.scale.set(1, 1, 1);
-    heroicMat.opacity = 1;
-    slashMat.opacity = 0;
+    root.visible = true;
+    root.position.copy(thresholdPos);
+    root.rotation.set(0, YAW_INTO_ROOM, 0);
 
-    portraitGroup.visible = false;
-    portraitMat.opacity = 0;
-    portraitPlane.rotation.set(0, 0, 0);
-    portraitPlane.scale.set(1, 1, 1);
-    if (grinTex) {
-      portraitMat.map = grinTex;
-      portraitMat.needsUpdate = true;
+    if (mixer) {
+      mixer.stopAllAction();
+      activeAction = null;
+      playAction('idle', 0, true);
     }
 
     document.body.classList.add('hide-cursor');
   }
 
   function getFaceWorldPos() {
-    if (portraitGroup.visible) {
-      faceWorld.copy(portraitGroup.position);
-    } else {
-      faceWorld.set(root.position.x, 1.85, root.position.z);
+    if (bones.Head) {
+      bones.Head.getWorldPosition(faceWorldPos);
+      // Slight lift to nose/eyes level above Head joint
+      faceWorldPos.y += 0.08;
+      return faceWorldPos;
     }
-    return faceWorld;
+    faceWorldPos.set(root.position.x, 1.66, root.position.z);
+    return faceWorldPos;
   }
 
   function getSubPhase() {
@@ -277,215 +269,276 @@ export function createSantaClimax(scene, callbacks = {}) {
     return 'blackout';
   }
 
+  function getDiagnostics() {
+    return {
+      ready: rigReady,
+      rightHand: bones.RightHand ? bones.RightHand.name : 'pending',
+      head: bones.Head ? bones.Head.name : 'pending',
+      neck: bones.Neck ? bones.Neck.name : 'pending',
+      hasAxe: !!axePivot
+    };
+  }
+
   function update(dt, playerCam, gun, thief, getLaughEnergy, onStandProgress) {
     if (!active) return;
     seqTime += dt;
 
+    // 1. CRITICAL: Update AnimationMixer FIRST every frame before applying procedural bone twists!
+    if (mixer && rigReady) {
+      mixer.update(dt);
+    }
+
     const camPos = playerCam.camera.position;
 
-    // Keep heroic doorway cutout facing camera smoothly around Y
-    if (root.visible) {
-      heroicPivot.lookAt(camPos.x, 0, camPos.z);
-    }
-
-    if (slashTimer > 0) {
-      slashTimer = Math.max(0, slashTimer - dt);
-      slashMat.opacity = (slashTimer / 0.22) * 0.95;
-      slashPlane.rotation.z = -0.8 + (1 - slashTimer / 0.22) * 1.4;
-    } else {
-      slashMat.opacity = 0;
-    }
-
-    // BEAT 1 (0.00 - 2.20s): DOOR SMASH & STANDING UP FROM PILLOW FORT
+    // =====================================================================
+    // BEAT 1 (0.00 - 2.20s): HEROIC DOOR SMASH & STAND UP FROM PILLOW FORT
+    // =====================================================================
     if (seqTime < 2.20) {
       if (!fDoorSmash) {
         fDoorSmash = true;
         if (callbacks.onDoorSmash) callbacks.onDoorSmash();
       }
-      const standU = Math.max(0, Math.min(1, (seqTime - 0.30) / 1.50));
+      root.visible = true;
+      root.position.copy(thresholdPos);
+      root.rotation.y = YAW_INTO_ROOM;
+      playAction('idle', 0.15);
+
+      const standU = Math.max(0, Math.min(1, (seqTime - 0.25) / 1.55));
       playerCam.setStandUpProgress(standU);
       gun.setLoweredProgress(standU * 0.85);
       if (onStandProgress) onStandProgress(standU);
       playerCam.setCinematicFov(62);
-      playerCam.setCinematicLookAt(new THREE.Vector3(4.3, 1.38, -1.05), 3.8);
+      // Frame the blazing backlit doorway with Santa's towering silhouette pausing in the threshold
+      playerCam.setCinematicLookAt(new THREE.Vector3(4.15, 1.32, -1.05), 3.8);
       return;
     }
 
-    // BEAT 2 (2.20 - 4.20s): CLOSE LOOK AT THE CHIMNEY THIEF IN DOORWAY LIGHT
+    // =====================================================================
+    // BEAT 2 (2.20 - 4.20s): CLEAR LOOK AT THE REAL 3D CHIMNEY THIEF
+    // =====================================================================
     if (seqTime < 4.20) {
       playerCam.setStandUpProgress(1.0);
       gun.setLoweredProgress(1.0);
       if (onStandProgress) onStandProgress(1.0);
+
       if (!fThiefShowcase) {
         fThiefShowcase = true;
         if (callbacks.onThiefShowcase) callbacks.onThiefShowcase();
       }
+
+      // Begin Santa's heavy stride out of the threshold at 3.70s so he arrives beside Thief smoothly in Beat 3
+      if (seqTime >= 3.70) {
+        if (!fWalkStarted) {
+          fWalkStarted = true;
+          playAction('walk', 0.18);
+        }
+        const walkU = Math.min(1, (seqTime - 3.70) / 0.88);
+        root.position.lerpVectors(thresholdPos, chopStandPos, walkU);
+        root.position.y = 0;
+        root.rotation.y = YAW_INTO_ROOM;
+      }
+
       const u = (seqTime - 2.20) / 2.00;
-      playerCam.setCinematicFov(62 - u * 14); // 62° -> 48°
+      playerCam.setCinematicFov(62 - u * 14); // 62° -> 48° gentle push
       playerCam.setCinematicLookAt(thief.getShowcaseFocusPos(), 4.5);
       return;
     }
 
-    // BEAT 3 (4.20 - 6.20s): HEROIC SANTA STRIDE & AXE DECAPITATION
+    // =====================================================================
+    // BEAT 3 (4.20 - 6.20s): HEAVY STRIDE & REAL AXE DECAPITATION
+    // =====================================================================
     if (seqTime < 6.20) {
-      root.visible = true;
-      const local = seqTime - 4.20;
-
-      const walkU = Math.min(1, local / 0.92);
-      root.position.lerpVectors(entryStart, chopPos, walkU);
-      // Heavy striding bob keeping boots grounded cleanly at y = 0
-      const stepBob = walkU < 1 ? Math.abs(Math.sin(walkU * Math.PI * 3)) * 0.08 : 0;
-      heroicPlane.position.y = HEROIC_H * 0.5 + stepBob;
-
-      // Windup lean back -> forceful chopping recoil lunge at 5.42s!
-      if (local >= 0.72 && local < 1.15) {
-        const w = (local - 0.72) / 0.43;
-        heroicPlane.rotation.z = -0.14 * w;
-        heroicPlane.scale.set(1 + w * 0.05, 1 + w * 0.04, 1);
-      } else if (local >= 1.15 && local < 1.45) {
-        const sw = (local - 1.15) / 0.30;
-        heroicPlane.rotation.z = -0.14 + sw * 0.32;
-        heroicPlane.scale.set(1.05 - sw * 0.04, 1.04 - sw * 0.04, 1);
-      } else {
-        heroicPlane.rotation.z *= Math.exp(-6 * dt);
-        heroicPlane.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 6));
+      if (!fWalkStarted) {
+        fWalkStarted = true;
+        playAction('walk', 0.18);
       }
 
-      if (seqTime >= 5.42 && !fAxeChop) {
+      const walkU = Math.min(1, (seqTime - 3.70) / 0.88);
+      root.position.lerpVectors(thresholdPos, chopStandPos, walkU);
+      root.position.y = 0;
+      root.rotation.y = YAW_INTO_ROOM;
+
+      // Plant feet right beside Thief at 4.50s -> crossfade cleanly into Standing Melee Attack Downward!
+      if (seqTime >= 4.50 && !fChopStarted) {
+        fChopStarted = true;
+        playAction('chop', 0.14, true);
+      }
+
+      // Exact measured strike peak (~40% of 2.267s clip at 1.48x = ~0.61s -> seqTime ~ 5.11s)
+      if (seqTime >= 5.11 && !fAxeChop) {
         fAxeChop = true;
-        slashTimer = 0.22;
         if (callbacks.onAxeChop) callbacks.onAxeChop();
       }
 
       playerCam.setCinematicFov(48);
-      const lookTarget = fAxeChop
-        ? new THREE.Vector3(1.15, 0.58, -0.35)
-        : new THREE.Vector3(1.85, 1.25, -1.05);
-      playerCam.setCinematicLookAt(lookTarget, 4.5);
+      if (fAxeChop) {
+        // Track camera smoothly down onto the real severed hooded head bouncing & rolling across floorboards!
+        const headTrack = thief.getSeveredHeadPos();
+        headTrack.y = Math.max(0.24, headTrack.y + 0.14);
+        playerCam.setCinematicLookAt(headTrack, 4.8);
+      } else {
+        // Frame Santa raising the bloody axe high overhead beside the Thief
+        playerCam.setCinematicLookAt(new THREE.Vector3(1.52, 1.24, -1.05), 5.2);
+      }
       return;
     }
 
-    // BEAT 4 (6.20 - 8.20s): EXACT 2.0s DEAD-SILENT RELIEF PAUSE
+    // =====================================================================
+    // BEAT 4 (6.20 - 8.20s): 2.0s DEAD-SILENT RELIEF PAUSE
+    // =====================================================================
     if (seqTime < 8.20) {
       if (!fSilence) {
         fSilence = true;
+        playAction('idle', 0.26);
         if (callbacks.onSilenceStart) callbacks.onSilenceStart();
       }
-      // Subtle backlit chest heave in total eerie silence
-      const heave = Math.sin((seqTime - 6.20) * 2.4) * 0.018;
-      heroicPlane.scale.set(1 + heave * 0.5, 1 + heave, 1);
-      heroicPlane.rotation.z *= Math.exp(-5 * dt);
+
+      // Turn Santa's body slightly away/side-on toward the fallen Thief so player sees broad backlit shoulders
+      const settleU = Math.min(1, (seqTime - 6.20) / 1.15);
+      const easeSettle = settleU * settleU * (3 - 2 * settleU);
+      root.position.copy(chopStandPos);
+      root.rotation.y = THREE.MathUtils.lerp(YAW_INTO_ROOM, YAW_SILENCE_AWAY, easeSettle);
+
       playerCam.setCinematicFov(48);
-      playerCam.setCinematicLookAt(new THREE.Vector3(root.position.x, 1.62, root.position.z), 2.8);
+      // Glide smoothly up onto Santa's massive backlit shoulders heaving slowly in dead silence
+      playerCam.setCinematicLookAt(new THREE.Vector3(root.position.x, 1.54, root.position.z), 3.0);
       return;
     }
 
-    // BEAT 5 (8.20 - 11.80s): UNOCCLUDED KIRA-STYLE EVIL LAUGH (santa_grin.jpeg!)
+    // =====================================================================
+    // BEAT 5 (8.20 - 11.80s): SLOW 180° TWIST, KIRA HEAD TILT & EVIL LAUGH
+    // =====================================================================
     if (seqTime < 11.80) {
       if (!fBoneCrack) {
         fBoneCrack = true;
         if (callbacks.onBoneCrack) callbacks.onBoneCrack();
-        if (grinTex) {
-          portraitMat.map = grinTex;
-          portraitMat.needsUpdate = true;
-        }
       }
-
-      const local = seqTime - 8.20; // 0..3.60s
-
-      if (seqTime >= 8.60 && !fEvilLaugh) {
+      if (seqTime >= 8.58 && !fEvilLaugh) {
         fEvilLaugh = true;
         if (callbacks.onEvilLaughStart) callbacks.onEvilLaughStart();
       }
 
-      // Crossfade cleanly from heroic silhouette into unoccluded close-up santa_grin.jpeg plane!
-      const revealU = Math.min(1, local / 0.55);
-      heroicMat.opacity = Math.max(0.22, 1 - revealU * 0.78);
+      const local = seqTime - 8.20; // 0.0 .. 3.60s
+      root.position.copy(chopStandPos);
+      // Keep shoulders mostly turned away toward the fallen body for maximum anatomical discomfort!
+      root.rotation.y = YAW_SILENCE_AWAY;
+      root.updateMatrixWorld(true);
 
-      portraitGroup.visible = true;
-      // Place portrait slightly in front of Santa's body toward camera so ZERO geometry can ever occlude it!
-      const toCam = new THREE.Vector3().subVectors(camPos, root.position).setY(0).normalize();
-      portraitGroup.position.set(
-        root.position.x + toCam.x * 0.42,
-        1.78,
-        root.position.z + toCam.z * 0.42
-      );
-      // Strictly face directly at the player's camera every frame!
-      portraitGroup.lookAt(camPos);
+      // Slow eerie ~0.92s twist ease
+      const twistT = Math.min(1, local / 0.92);
+      const twistEase = twistT * twistT * (3 - 2 * twistT);
 
-      // Live AnalyserNode RMS energy from evil-laugh.mp3 drives physical manic laughter shudders!
+      // Live AnalyserNode RMS amplitude from evil-laugh.mp3 drives trembling bone shudders!
       const laughEnergy = getLaughEnergy ? getLaughEnergy() : 0;
-      const tiltRad = THREE.MathUtils.degToRad(16) * revealU; // ~16° creepy unhinged sideways tilt!
-      const shudderRoll = Math.cos(seqTime * 31) * laughEnergy * 0.14;
-      const shudderY = Math.sin(seqTime * 36) * laughEnergy * 0.045;
-      const shudderScale = 1.0 + laughEnergy * 0.065;
 
-      portraitPlane.rotation.z = tiltRad + shudderRoll;
-      portraitPlane.position.set(Math.sin(seqTime * 25) * laughEnergy * 0.025, shudderY, 0);
-      portraitPlane.scale.setScalar(shudderScale);
+      if (bones.Head) {
+        // Compute exact world yaw needed so Santa's Head +Z face normal points straight at camera.position!
+        bones.Head.getWorldPosition(_tmpV1);
+        const desiredYaw = Math.atan2(camPos.x - _tmpV1.x, camPos.z - _tmpV1.z);
 
-      // Rising pale-blue cold under-light glow illuminating his wide-eyed grin
-      underLightStrength = Math.min(1.0, local / 1.1);
-      portraitMat.opacity = Math.min(1.0, revealU * 1.15);
-      const bright = 0.55 + underLightStrength * 0.45 + laughEnergy * 0.12;
-      portraitMat.color.setRGB(bright * 0.88, bright * 0.96, bright * 1.08);
+        bones.Head.getWorldQuaternion(_tmpQ1);
+        _tmpV2.set(0, 0, 1).applyQuaternion(_tmpQ1);
+        const currentHeadYaw = Math.atan2(_tmpV2.x, _tmpV2.z);
 
-      // Smooth dolly & FOV zoom tight onto santa_grin.jpeg (48° -> 30°)
-      const dollyU = Math.min(1, local / 3.4);
-      playerCam.setDollyForward(dollyU * 0.92);
-      playerCam.setCinematicFov(48 - dollyU * 18);
-      playerCam.setCinematicLookAt(portraitGroup.position, 9.0);
+        const totalNeededYaw = wrapAnglePi(desiredYaw - currentHeadYaw);
+        const appliedTotalYaw = totalNeededYaw * twistEase;
+
+        // Distribute twist across Spine2 (~14%), Neck (~28%), and Head (~58%) + laugh shudder impulses
+        const shudderSpine = Math.sin(seqTime * 29) * laughEnergy * 0.045;
+        const shudderNeck = Math.cos(seqTime * 34) * laughEnergy * 0.065;
+        const shudderHeadYaw = Math.sin(seqTime * 38) * laughEnergy * 0.075;
+        const shudderHeadRoll = Math.cos(seqTime * 31) * laughEnergy * 0.11;
+        const shudderHeadPitch = Math.sin(seqTime * 42) * laughEnergy * 0.06;
+
+        if (bones.Spine2) {
+          applyWorldAxisTwist(bones.Spine2, WORLD_UP, appliedTotalYaw * 0.14 + shudderSpine);
+        }
+        if (bones.Neck) {
+          applyWorldAxisTwist(bones.Neck, WORLD_UP, appliedTotalYaw * 0.28 + shudderNeck);
+        }
+
+        // Apply remaining exact yaw on Head so face points dead-on at the player's camera!
+        bones.Head.getWorldQuaternion(_tmpQ1);
+        _tmpV2.set(0, 0, 1).applyQuaternion(_tmpQ1);
+        const afterNeckYaw = Math.atan2(_tmpV2.x, _tmpV2.z);
+        const headRemainingYaw = wrapAnglePi(desiredYaw - afterNeckYaw) * twistEase;
+        applyWorldAxisTwist(bones.Head, WORLD_UP, headRemainingYaw + shudderHeadYaw);
+
+        // Apply ~16° Kira-style unhinged sideways head roll around face-to-camera axis + laugh pitch shudder
+        bones.Head.getWorldPosition(_tmpV1);
+        const toCamDir = _tmpV2.subVectors(camPos, _tmpV1).normalize();
+        const kiraRollRad = THREE.MathUtils.degToRad(16) * twistEase + shudderHeadRoll;
+        applyWorldAxisTwist(bones.Head, toCamDir, kiraRollRad);
+
+        // Subtle upward/downward manic pitch shudder perpendicular to camera vector
+        const rightAxis = new THREE.Vector3().crossVectors(WORLD_UP, toCamDir).normalize();
+        applyWorldAxisTwist(bones.Head, rightAxis, -0.05 * twistEase + shudderHeadPitch);
+      }
+
+      // Fade ON harsh cold pale-blue upward under-light (#a8d4ff) illuminating sculpted face/teeth/beard
+      underLightStrength = Math.min(1.0, local / 1.05) * (0.94 + laughEnergy * 0.22);
+
+      // Smoothly dolly/zoom camera tight onto Santa's real 3D face (FOV 48° -> 24° + forward glide)
+      const dollyU = Math.min(1, local / 3.35);
+      const dollyEase = 1 - Math.pow(1 - dollyU, 2.2);
+      playerCam.setDollyForward(dollyEase * 1.15);
+      playerCam.setCinematicFov(48 - dollyEase * 24);
+      playerCam.setCinematicLookAt(getFaceWorldPos(), 9.5);
       return;
     }
 
-    // BEAT 6 (11.80 - 13.60s): SNAP UPRIGHT TO santa_zombie.jpg & VIOLENT LENS LUNGE!
+    // =====================================================================
+    // BEAT 6 (11.80 - 13.60s): SNAP UPRIGHT & VIOLENT SPRINT LUNGE
+    // =====================================================================
     if (seqTime < 13.60) {
       if (!fZombieSnap) {
         fZombieSnap = true;
-        heroicMat.opacity = 0;
-        root.visible = false;
-        lungeStart.copy(portraitGroup.position);
-        if (zombieTex) {
-          portraitMat.map = zombieTex;
-          portraitMat.needsUpdate = true;
-        }
+        lungeStartPos.copy(root.position);
+        // Whip entire body straight toward camera & crossfade fast into Zombie Run at 1.25x!
+        root.rotation.y = Math.atan2(camPos.x - root.position.x, camPos.z - root.position.z);
+        playAction('lunge', 0.10, true);
         if (callbacks.onZombieSnapAndLunge) callbacks.onZombieSnapAndLunge();
       }
 
-      const local = seqTime - 11.80; // 0..1.80s
-      const sprintU = local < 0.18 ? 0 : Math.min(1, (local - 0.18) / 1.48);
+      const local = seqTime - 11.80; // 0.0 .. 1.80s
+      // Brief 0.14s dead-straight stare snap, then violent accelerating sprint into the camera lens!
+      const sprintU = local < 0.14 ? 0 : Math.min(1, (local - 0.14) / 1.56);
       const ease = sprintU * sprintU * (0.35 + 0.65 * sprintU);
 
-      // Accelerate directly into the standing player's camera lens!
-      const lensStop = new THREE.Vector3(camPos.x, camPos.y - 0.02, camPos.z - 0.46);
-      portraitGroup.position.lerpVectors(lungeStart, lensStop, ease);
-      portraitGroup.lookAt(camPos);
-
-      // Snap dead upright (0° base) with violent roaring shake
-      portraitPlane.rotation.z = Math.sin(local * 52) * (0.06 + sprintU * 0.10);
-      portraitPlane.position.set(
-        (Math.random() - 0.5) * 0.08 * (0.5 + sprintU),
-        (Math.random() - 0.5) * 0.08 * (0.5 + sprintU),
-        0
+      // Keep Santa's boots grounded on y = 0 while closing straight into the player's face
+      const dirToCam = _tmpV1.set(camPos.x - lungeStartPos.x, 0, camPos.z - lungeStartPos.z);
+      const totalDist = Math.max(0.5, dirToCam.length());
+      dirToCam.normalize();
+      const travelDist = Math.max(0, totalDist - 0.44);
+      root.position.set(
+        lungeStartPos.x + dirToCam.x * travelDist * ease,
+        0,
+        lungeStartPos.z + dirToCam.z * travelDist * ease
       );
-      portraitPlane.scale.setScalar(1.06 + ease * 0.65);
+      root.rotation.y = Math.atan2(camPos.x - root.position.x, camPos.z - root.position.z);
 
-      // Harsh cold pale-blue/white strobe under-light flicker
-      const strobe = Math.sin(local * 72) > -0.18 ? 1.25 : 0.62;
-      portraitMat.opacity = 1.0;
-      portraitMat.color.setRGB(strobe * 0.86, strobe * 0.96, strobe * 1.1);
-      underLightStrength = strobe;
+      // Head snapped dead straight upright (0° roll), subtle roaring pitch/jitter only
+      if (bones.Head) {
+        const roarShake = Math.sin(local * 56) * 0.06;
+        applyWorldAxisTwist(bones.Head, WORLD_UP, roarShake);
+      }
 
-      playerCam.setCinematicFov(30 + sprintU * 26);
-      playerCam.setCinematicLookAt(portraitGroup.position, 18.0);
-      playerCam.addShake(0.07 + sprintU * 0.18);
+      // Harsh flickering cold strobe under-light
+      strobeLightMultiplier = Math.sin(local * 74) > -0.22 ? 1.55 : 0.42;
+      underLightStrength = strobeLightMultiplier;
+
+      playerCam.setCinematicFov(24 + sprintU * 34);
+      playerCam.setCinematicLookAt(getFaceWorldPos(), 18.0);
+      playerCam.addShake(0.06 + sprintU * 0.18);
       return;
     }
 
-    // BEAT 7 (13.60 - 14.80s): HARD SLAM TO #000000 -> 1.2s DEAD SILENCE -> TRUE ENDING
+    // =====================================================================
+    // BEAT 7 (13.60 - 14.80s): HARD SLAM TO #000000 -> 1.2s SILENCE -> END CARD
+    // =====================================================================
     if (!fCutBlack) {
       fCutBlack = true;
-      portraitGroup.visible = false;
+      root.visible = false;
       underLightStrength = 0;
       if (callbacks.onCutToBlack) callbacks.onCutToBlack();
     }
@@ -501,26 +554,28 @@ export function createSantaClimax(scene, callbacks = {}) {
     active = false;
     seqTime = 0;
     underLightStrength = 0;
-    slashTimer = 0;
+    strobeLightMultiplier = 1.0;
     root.visible = false;
-    portraitGroup.visible = false;
-    portraitMat.opacity = 0;
-    heroicMat.opacity = 1;
-    slashMat.opacity = 0;
-    if (grinTex) {
-      portraitMat.map = grinTex;
-      portraitMat.needsUpdate = true;
+    root.position.copy(thresholdPos);
+    root.rotation.set(0, YAW_INTO_ROOM, 0);
+
+    if (mixer) {
+      mixer.stopAllAction();
+      activeAction = null;
+      if (actions.idle) playAction('idle', 0, true);
     }
     document.body.classList.remove('hide-cursor');
   }
 
   return {
-    preloadPromise,
+    ensureLoaded,
+    isLoaded: () => rigReady,
     root,
     start,
     getSubPhase,
     getFaceWorldPos,
     getUnderLightStrength: () => underLightStrength,
+    getDiagnostics,
     isActive: () => active,
     update,
     reset
