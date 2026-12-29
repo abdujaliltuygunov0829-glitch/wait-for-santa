@@ -448,10 +448,20 @@ export function createProps(scene, roomRefs, physics, particles) {
   function smashDoor() {
     if (doorSmashed) return;
     doorSmashed = true;
-    doorAngVel = 7.6; // blasts violently inward on its hinge!
+    doorAngVel = 9.2; // kicks violently inward ~115° and slightly askew off top hinge!
+    if (doorObj.panels[1]) doorObj.panels[1].visible = false;
     if (doorObj.panels[2]) doorObj.panels[2].visible = false;
     if (doorObj.panels[3]) doorObj.panels[3].visible = false;
     physics.spawnDoorSplinters(roomRefs.doorCenterPos, 15);
+  }
+
+  function rattleTreeNearGlobe(strength = 1.0) {
+    for (let i = 0; i < treeObj.branchPivots.length; i++) {
+      if (i % 3 !== 0) continue;
+      const u = treeObj.branchPivots[i].userData;
+      u.velX += (1.2 + Math.random() * 1.4) * strength;
+      u.velZ += (Math.random() - 0.5) * 2.2 * strength;
+    }
   }
 
   function stealGift(index) {
@@ -502,20 +512,23 @@ export function createProps(scene, roomRefs, physics, particles) {
     globeGroup.rotation.z = Math.sin(elapsed * 1.4) * 0.018 + Math.sin(elapsed * 11) * globeSwing + threatJig;
     glassMat.emissiveIntensity = globeThreatPulse > 0 ? 0.25 + 0.35 * Math.sin(elapsed * 12) * globeThreatPulse : 0;
 
-    // Smashed door swing physics
+    // Smashed door swing physics (~115° wide + knocked askew off top hinge!)
     if (doorSmashed) {
-      const target = 1.92; // inward open ~110 deg
+      const target = 2.02; // ~116 deg inward open
       if (doorAngle < target) {
         doorAngle += doorAngVel * dt;
-        doorAngVel *= Math.exp(-1.5 * dt);
+        doorAngVel *= Math.exp(-1.35 * dt);
         if (doorAngle >= target) {
           doorAngle = target;
-          doorAngVel = -doorAngVel * 0.28;
+          doorAngVel = -doorAngVel * 0.24;
         }
       } else {
         doorAngle += (target - doorAngle) * Math.min(1, dt * 4);
       }
+      const askewU = Math.min(1, doorAngle / target);
       doorObj.doorPivot.rotation.y = doorAngle;
+      doorObj.doorPivot.rotation.z = -0.075 * askewU; // visibly sagging/tilted off top hinge
+      doorObj.doorPivot.rotation.x = 0.042 * askewU;
     }
 
     // Melt fading gift snow splats
@@ -538,7 +551,7 @@ export function createProps(scene, roomRefs, physics, particles) {
     doorSmashed = false;
     doorAngle = 0;
     doorAngVel = 0;
-    doorObj.doorPivot.rotation.y = 0;
+    doorObj.doorPivot.rotation.set(0, 0, 0);
     doorObj.panels.forEach((p) => (p.visible = true));
     globeGroup.visible = true;
     globeSwing = 0;
@@ -590,6 +603,7 @@ export function createProps(scene, roomRefs, physics, particles) {
     hitGift,
     hitTreeObject,
     smashDoor,
+    rattleTreeNearGlobe,
     stealGift,
     getRemainingGifts,
     setGlobeThreatPulse,

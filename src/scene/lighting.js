@@ -117,9 +117,16 @@ export function createLighting(scene, roomRefs, propsRefs) {
   doorShaft.group.rotation.set(0, 0, -1.16);
   scene.add(doorShaft.group);
 
-  // Act 4 harsh cold icy-blue under-light (#a8d4ff) beneath Zombie Santa's face
-  const zombieUnderLight = new THREE.PointLight(0xa8d4ff, 0, 5.0, 1.3);
-  scene.add(zombieUnderLight);
+  // Soft cool bounce fill from center rug back onto right wallpaper wall so it stays subtly legible next to doorway
+  const rightWallBounce = new THREE.SpotLight(0x88b4dc, 0, 9.5, Math.PI / 2.2, 0.85, 1.4);
+  rightWallBounce.position.set(0.65, 1.65, -0.75);
+  rightWallBounce.target.position.set(4.4, 1.55, -1.05);
+  scene.add(rightWallBounce, rightWallBounce.target);
+
+  // Act 4 moody icy slate-blue upward SpotLight (#6fa8dc, narrow cone, soft penumbra, 2.2m range)
+  // Richly models dark eye sockets, bloody mouth shadows & crimson coat without chalk-white blowout!
+  const zombieUnderLight = new THREE.SpotLight(0x6fa8dc, 0, 2.25, Math.PI / 5.2, 0.72, 1.5);
+  scene.add(zombieUnderLight, zombieUnderLight.target);
 
   let doorStrength = 0;
 
@@ -163,6 +170,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       emergencyPulse.intensity = 0;
       doorwayFlood.intensity = 0;
       doorShaft.mat.opacity = 0;
+      rightWallBounce.intensity = 0;
       zombieUnderLight.intensity = 0;
       roomRefs.skyBackdropMat.color.setHex(0x16263a);
       return;
@@ -215,6 +223,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
       globeGlint.intensity = 1.45 + Math.sin(gameTime * 1.8) * 0.16;
       doorwayFlood.intensity = 0;
       doorShaft.mat.opacity = 0;
+      rightWallBounce.intensity = 0;
       zombieUnderLight.intensity = 0;
       roomRefs.skyBackdropMat.color.setHex(0x1e3552);
       return;
@@ -248,6 +257,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
 
       doorwayFlood.intensity = 18 * doorStrength;
       doorShaft.mat.opacity = 0.26 * doorStrength;
+      rightWallBounce.intensity = 0.42 * doorStrength;
       moonFillR.intensity = 6.0;
       shaftL.mat.opacity = 0.04;
       shaftR.mat.opacity = 0.04;
@@ -273,35 +283,42 @@ export function createLighting(scene, roomRefs, propsRefs) {
       heroShadowSpot.intensity = 42;
       doorwayFlood.intensity = 14;
       doorShaft.mat.opacity = 0.22;
+      rightWallBounce.intensity = 0.36;
       zombieUnderLight.intensity = 0;
       return;
     }
 
-    // ACT 4 GRIN & ZOMBIE LUNGE: Harsh cold pale-blue upward under-light (#a8d4ff) fades ON beneath Santa's chin!
+    // ACT 4 GRIN & ZOMBIE LUNGE: Moody icy slate-blue upward SpotLight (#6fa8dc, narrow cone, ~60% toned down)
+    // Pulls back doorway rim overlap so Santa's dark eye sockets, bloody mouth & crimson coat keep rich horror contrast!
     if (isAct4) {
       warmLamp.intensity = 0;
       warmHearth.intensity = 0;
       treeRgbLights.forEach((l) => (l.intensity = 0));
       propsRefs.setTreeLightsActive(false, gameTime, 0);
 
-      hemi.intensity = 0.24;
-      heroShadowSpot.intensity = 22;
-      doorwayFlood.intensity = 6.5;
-      doorShaft.mat.opacity = 0.12;
+      hemi.color.setHex(0x2c4664);
+      hemi.groundColor.setHex(0x06090e);
+      hemi.intensity = 0.20;
+      heroShadowSpot.intensity = 9.5;
+      doorwayFlood.intensity = 2.6;
+      doorShaft.mat.opacity = 0.08;
+      rightWallBounce.intensity = 0.32;
 
       if (zombieFacePos) {
         let ox = 0;
-        let oz = 0.44;
+        let oz = 0.52;
         if (cameraPos) {
           const dx = cameraPos.x - zombieFacePos.x;
           const dz = cameraPos.z - zombieFacePos.z;
           const d = Math.hypot(dx, dz) || 1;
-          ox = (dx / d) * 0.46;
-          oz = (dz / d) * 0.46;
+          ox = (dx / d) * 0.55;
+          oz = (dz / d) * 0.55;
         }
-        zombieUnderLight.position.set(zombieFacePos.x + ox, zombieFacePos.y - 0.30, zombieFacePos.z + oz);
+        zombieUnderLight.position.set(zombieFacePos.x + ox, zombieFacePos.y - 0.38, zombieFacePos.z + oz);
+        zombieUnderLight.target.position.copy(zombieFacePos);
+        zombieUnderLight.target.updateMatrixWorld();
       }
-      zombieUnderLight.intensity = 14.5 * underLightStrength;
+      zombieUnderLight.intensity = 5.2 * underLightStrength;
     }
   }
 

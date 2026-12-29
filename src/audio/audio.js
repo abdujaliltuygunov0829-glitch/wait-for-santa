@@ -410,23 +410,32 @@ export function createAudioEngine() {
   function playPowerOut() { playCue('power_out', { volume: 0.94, bus: 'sfx' }); }
   function playSnowShot() { playCue('snow_shot', { volume: 0.84, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' }); }
   function playGunPump() { playCue('gun_pump', { volume: 0.88, bus: 'sfx' }); }
-  function playHitThwack(pan = 0) { playCue('hit_thwack', { volume: 0.98, pan: pan * 0.45, rate: 0.96 + Math.random() * 0.08, bus: 'sfx' }); }
-
-  // Tamed thief_hiss: strictly confirmed hits only, gain 0.18, pitch 0.88-1.10, 6.0s cooldown + lowpass variety
-  function playThiefHiss(pan = 0) {
-    const nowMs = performance.now();
-    if (nowMs - lastHissMs < 6000) return;
-    lastHissMs = nowMs;
-    playCue('thief_hiss', {
-      volume: 0.18,
-      pan,
-      rate: 0.88 + Math.random() * 0.22,
-      lowpassHz: 1500 + Math.random() * 1400,
+  function playHitThwack(pan = 0, isCrit = false) {
+    playCue('hit_thwack', {
+      volume: isCrit ? 1.0 : 0.92,
+      pan: pan * 0.45,
+      rate: isCrit ? 1.14 + Math.random() * 0.08 : 0.94 + Math.random() * 0.10,
       bus: 'sfx'
     });
   }
 
-  function playFloorCreak(pan = 0) { playCue('floor_creak', { volume: 0.98, pan, rate: 0.95 + Math.random() * 0.1, bus: 'ambience' }); }
+  // Tamed thief_hiss: strictly confirmed hits only, gain 0.18, pitch 0.84-1.15, ~5.5s cooldown + lowpass variety
+  function playThiefHiss(pan = 0) {
+    const nowMs = performance.now();
+    if (nowMs - lastHissMs < 5500) return;
+    lastHissMs = nowMs;
+    playCue('thief_hiss', {
+      volume: 0.18,
+      pan,
+      rate: 0.84 + Math.random() * 0.31,
+      lowpassHz: 1400 + Math.random() * 1500,
+      bus: 'sfx'
+    });
+  }
+
+  function playFloorCreak(pan = 0, volume = 0.92) {
+    playCue('floor_creak', { volume, pan, rate: 0.92 + Math.random() * 0.16, bus: 'ambience' });
+  }
   function playDoorCreak() { playCue('door_creak', { volume: 0.46, pan: 0.82, rate: 0.93 + Math.random() * 0.12, bus: 'ambience' }); }
   function playPaperRip(pan = 0) { playCue('paper_rip', { volume: 0.92, pan, bus: 'sfx' }); }
 

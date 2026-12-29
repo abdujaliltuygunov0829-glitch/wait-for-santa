@@ -57,7 +57,8 @@ let hitStopUntilMs = 0;
 let blackoutTriggered = false;
 let sootBurstTriggered = false;
 let climaxTriggered = false;
-let debugEnabled = urlParams.get('debug') === '1';
+// Shipping default: debug wireframes & telemetry HUD strictly OFF on load (toggled via 'D' key only)
+let debugEnabled = false;
 
 // =========================================================================
 // MODULES
@@ -79,18 +80,20 @@ scene.add(playerCam.camera);
 const gun = createSnowSniper(playerCam.camera);
 
 const thief = createChimneyThief(scene, propsRefs, physics, particles, {
-  onTelegraph: (pan) => audio.playFloorCreak(pan),
-  onHit: (pan) => {
-    overlay.showHitmarker();
-    audio.playHitThwack(pan);
-    audio.playThiefHiss(pan);
-    playerCam.addShake(0.085);
-    hitStopUntilMs = performance.now() + 32; // crisp ~30ms tactile hitstop
+  onTelegraph: (pan, vol = 0.92) => audio.playFloorCreak(pan, vol),
+  onHit: (pan, hitZone = 'torso') => {
+    const isCrit = hitZone === 'head';
+    const isGlancing = hitZone === 'limb';
+    overlay.showHitmarker(isCrit);
+    audio.playHitThwack(pan, isCrit);
+    if (!isGlancing) audio.playThiefHiss(pan);
+    playerCam.addShake(isCrit ? 0.13 : isGlancing ? 0.045 : 0.085);
+    hitStopUntilMs = performance.now() + (isCrit ? 42 : isGlancing ? 18 : 32);
   },
   onGiftStolen: (pan) => {
     audio.playPaperRip(pan);
-    playerCam.addShake(0.075);
-    playerCam.addMissTension(0.18);
+    playerCam.addShake(0.085);
+    playerCam.addMissTension(0.22);
   },
   onGlobeStolen: () => triggerFailureEnding()
 });
@@ -182,8 +185,23 @@ function handlePlayerFire() {
   audio.playSnowShot();
   playerCam.addShake(0.032);
 
-  // Compute aimed 3D point via center-screen raycast
+  // Compute aimed 3D ray with hip-fire cone spread (~3.2 deg half-angle) vs pinpoint 0 deg ADS scoped accuracy!
   raycaster.setFromCamera(centerNDC, playerCam.camera);
+  const scopeBlend = playerCam.getScopeBlend ? playerCam.getScopeBlend() : 0;
+  const spreadFactor = Math.max(0, 1 - scopeBlend / 0.82); // 1.0 hip-fire -> 0.0 when ADS scoped
+  if (spreadFactor > 0.01) {
+    const maxAngleRad = THREE.MathUtils.degToRad(3.2) * spreadFactor;
+    const rAngle = Math.sqrt(Math.random()) * maxAngleRad;
+    const phi = Math.random() * Math.PI * 2;
+    const baseDir = raycaster.ray.direction;
+    const upRef = Math.abs(baseDir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const ortho1 = new THREE.Vector3().crossVectors(baseDir, upRef).normalize();
+    const ortho2 = new THREE.Vector3().crossVectors(baseDir, ortho1).normalize();
+    baseDir
+      .addScaledVector(ortho1, Math.sin(rAngle) * Math.cos(phi))
+      .addScaledVector(ortho2, Math.sin(rAngle) * Math.sin(phi))
+      .normalize();
+  }
   const shotDir = raycaster.ray.direction.clone().normalize();
   const muzzlePos = gun.getMuzzleWorldPos();
 
@@ -193,13 +211,13 @@ function handlePlayerFire() {
   let hitType = 'miss';
   let hitObject = null;
 
-  // 1. Check forgiving Chimney Thief hitbox first (instant generous hit confirmation!)
+  // 1. Check tight bone-driven Chimney Thief hit spheres/capsules (head=0.14m, torso=0.19m, limbs=0.10-0.12m)
   if (thief.isShootable()) {
-    const thiefHits = raycaster.intersectObject(thief.hitboxMesh, false);
-    if (thiefHits.length > 0) {
+    const thiefHit = thief.raycastHit(raycaster.ray);
+    if (thiefHit) {
       hitType = 'thief';
-      targetPt.copy(thiefHits[0].point);
-      thief.onShotHit(shotDir, targetPt);
+      targetPt.copy(thiefHit.point);
+      thief.onShotHit(shotDir, targetPt, thiefHit.zone);
     }
   }
 
@@ -304,6 +322,7 @@ function beginRun(startAtSec = 0, tryPointerLock = true) {
   setWallClockTo(startAtSec);
 
   overlay.setStageBSpinner(false);
+  overlay.setThreatHud(false);
   overlay.setReticleVisible(true);
   overlay.setReticleOnTarget(false);
   gun.setHudVisible(true);
@@ -318,6 +337,7 @@ function triggerFailureEnding() {
   gameState = 'ended';
   playerCam.setEnabled(false);
   gun.setHudVisible(false);
+  overlay.setThreatHud(false);
   audio.cutRoarAndAllSound();
   overlay.showFailedEnding();
 }
@@ -328,6 +348,7 @@ async function triggerClimax() {
   gameState = 'climax';
 
   overlay.setReticleVisible(false);
+  overlay.setThreatHud(false);
   gun.setHudVisible(false);
   playerCam.setEnabled(false); // keeps camera updating via cinematic look-at without combat inputs
 
@@ -515,13 +536,18 @@ function animate(nowMs) {
     }
     overlay.setReticleReloading(gun.isReloading());
 
-    // Brighten reticle when aiming at a shootable Chimney Thief
+    // Brighten reticle ONLY when centered tightly on Thief's bone-driven hit capsules/spheres
     let aimingAtThief = false;
     if (thief.isShootable()) {
       raycaster.setFromCamera(centerNDC, playerCam.camera);
-      aimingAtThief = raycaster.intersectObject(thief.hitboxMesh, false).length > 0;
+      aimingAtThief = thief.raycastHit(raycaster.ray) !== null;
     }
     overlay.setReticleOnTarget(aimingAtThief);
+
+    // Update minimal Act 2 gift counter & pulsing Snow Globe threat warning
+    const remGifts = propsRefs.getRemainingGifts().length;
+    const globeThreat = thief.getGlobeThreatProgress ? thief.getGlobeThreatProgress() : 0;
+    overlay.setThreatHud(isAct2, remGifts, propsRefs.gifts.length, globeThreat);
   } else if (gameState === 'climax') {
     gun.update(dt, elapsedSec, sway);
     santa.update(dt, playerCam, gun, thief, audio.getLaughEnergy, (u) => {

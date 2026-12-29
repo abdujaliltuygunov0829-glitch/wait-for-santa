@@ -194,10 +194,14 @@ export function createPhysicsWorld(scene) {
   });
 
   function spawnSpilledCoal(originPos, count = 4) {
-    // Cap persistent floor coal lumps at 36 for 60 fps on mobile
+    // Strictly cap active coal rigid bodies at 20 so cannon-es stays lean (< ~40 total bodies) for mobile FPS!
+    const MAX_COAL = 20;
     const existingCoal = dynamicPairs.filter((p) => p.tag === 'coal');
-    if (existingCoal.length > 32) {
-      for (let i = 0; i < count && i < existingCoal.length; i++) {
+    const excess = existingCoal.length + count - MAX_COAL;
+    if (excess > 0) {
+      // Prefer recycling oldest settled (sleeping / slow) coal lumps first
+      existingCoal.sort((a, b) => b.life - a.life);
+      for (let i = 0; i < excess && i < existingCoal.length; i++) {
         removeEntry(existingCoal[i]);
       }
     }
@@ -234,35 +238,47 @@ export function createPhysicsWorld(scene) {
     }
   }
 
-  // Spawn cannon-es wood splinter shards when Santa smashes open the front door
+  // Spawn ~12-16 chunkier wood plank/splinter rigid bodies scattering inward along the busted doorway threshold
   const splinterMat = new THREE.MeshStandardMaterial({ color: '#4c321f', roughness: 0.84 });
-  function spawnDoorSplinters(doorCenterPos, count = 14) {
+  const plankDarkMat = new THREE.MeshStandardMaterial({ color: '#352113', roughness: 0.88 });
+  function spawnDoorSplinters(doorCenterPos, count = 15) {
     for (let i = 0; i < count; i++) {
-      const len = 0.20 + Math.random() * 0.36;
-      const w = 0.03 + Math.random() * 0.04;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.022, w), splinterMat);
+      const isChunkyPlank = i < 6;
+      const len = isChunkyPlank ? 0.34 + Math.random() * 0.34 : 0.18 + Math.random() * 0.24;
+      const h = isChunkyPlank ? 0.036 + Math.random() * 0.022 : 0.022;
+      const w = isChunkyPlank ? 0.075 + Math.random() * 0.055 : 0.032 + Math.random() * 0.035;
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(len, h, w),
+        i % 2 === 0 ? splinterMat : plankDarkMat
+      );
+      m.castShadow = isChunkyPlank;
+      m.receiveShadow = true;
       m.position.copy(doorCenterPos);
       scene.add(m);
 
       const body = new CANNON.Body({
-        mass: 0.22,
+        mass: isChunkyPlank ? 0.48 : 0.22,
         material: coalMat,
-        linearDamping: 0.22,
-        angularDamping: 0.25,
-        shape: new CANNON.Box(new CANNON.Vec3(len * 0.5, 0.012, w * 0.5))
+        linearDamping: 0.24,
+        angularDamping: 0.28,
+        shape: new CANNON.Box(new CANNON.Vec3(len * 0.5, h * 0.5, w * 0.5))
       });
       body.position.set(
-        doorCenterPos.x - 0.15,
-        0.55 + Math.random() * 1.35,
-        doorCenterPos.z + (Math.random() - 0.5) * 0.85
+        doorCenterPos.x - 0.18 - Math.random() * 0.12,
+        0.45 + Math.random() * 1.55,
+        doorCenterPos.z + (Math.random() - 0.5) * 0.92
       );
       body.velocity.set(
-        -3.2 - Math.random() * 4.0,
-        1.0 + Math.random() * 2.5,
-        (Math.random() - 0.5) * 2.8
+        -2.8 - Math.random() * 3.8,
+        0.9 + Math.random() * 2.2,
+        (Math.random() - 0.5) * 2.4
       );
-      body.angularVelocity.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
-      registerDynamic(m, body, { tag: 'splinter', maxLife: 18, removeMeshOnExpire: true });
+      body.angularVelocity.set(
+        (Math.random() - 0.5) * 12,
+        (Math.random() - 0.5) * 12,
+        (Math.random() - 0.5) * 12
+      );
+      registerDynamic(m, body, { tag: 'splinter', maxLife: 22, removeMeshOnExpire: true });
     }
   }
 

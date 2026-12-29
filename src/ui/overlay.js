@@ -10,6 +10,9 @@ export function createOverlay(onEnter, onReplay) {
   const blackoutCut = document.getElementById('blackout-cut');
   const debugHud = document.getElementById('debug-hud');
   const stageBSpinner = document.getElementById('stageb-spinner');
+  const giftsHud = document.getElementById('gifts-hud');
+  const giftsCountEl = document.getElementById('gifts-count');
+  const globeWarningEl = document.getElementById('globe-warning');
 
   let hitmarkerTimer = null;
   let reticleFireTimer = null;
@@ -63,13 +66,28 @@ export function createOverlay(onEnter, onReplay) {
     reticleFireTimer = setTimeout(() => reticle.classList.remove('firing'), 100);
   }
 
-  function showHitmarker() {
+  function showHitmarker(isCrit = false) {
     if (!hitmarker) return;
-    hitmarker.classList.remove('active');
+    hitmarker.classList.remove('active', 'crit');
+    if (isCrit) hitmarker.classList.add('crit');
     void hitmarker.offsetWidth;
     hitmarker.classList.add('active');
     if (hitmarkerTimer) clearTimeout(hitmarkerTimer);
-    hitmarkerTimer = setTimeout(() => hitmarker.classList.remove('active'), 185);
+    hitmarkerTimer = setTimeout(() => hitmarker.classList.remove('active', 'crit'), isCrit ? 220 : 185);
+  }
+
+  function setThreatHud(visible, remainingGifts = 6, totalGifts = 6, globeThreat = 0) {
+    if (!giftsHud) return;
+    giftsHud.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    if (giftsCountEl) {
+      giftsCountEl.textContent = remainingGifts > 0
+        ? `GIFTS ${remainingGifts}/${totalGifts}`
+        : 'GIFTS 0/6 — GUARD THE GLOBE';
+    }
+    if (globeWarningEl) {
+      globeWarningEl.classList.toggle('hidden', globeThreat <= 0.01);
+    }
   }
 
   function setReticleReloading(isReloading) {
@@ -146,6 +164,7 @@ export function createOverlay(onEnter, onReplay) {
     setHardBlackout,
     setDebugHud,
     setStageBSpinner,
+    setThreatHud,
     showFailedEnding,
     showTrueEnding,
     hideEnding

@@ -167,9 +167,28 @@ export function createParticles(scene) {
         }
       }
 
+      // During Kira close-up zoom & lunge (Act 4), cull any snowflakes within 1.5m of Santa's head or camera
+      // so bright star flakes never park directly on his eyes/nose or lens!
+      let flakeScale = f.scale;
+      if (phaseInfo.isAct4) {
+        const CULL_R2 = 1.5 * 1.5;
+        if (phaseInfo.zombieFacePos) {
+          const dx = f.x - phaseInfo.zombieFacePos.x;
+          const dy = f.y - phaseInfo.zombieFacePos.y;
+          const dz = f.z - phaseInfo.zombieFacePos.z;
+          if (dx * dx + dy * dy + dz * dz < CULL_R2) flakeScale = 0.0001;
+        }
+        if (flakeScale > 0.001 && phaseInfo.cameraPos) {
+          const cx = f.x - phaseInfo.cameraPos.x;
+          const cy = f.y - phaseInfo.cameraPos.y;
+          const cz = f.z - phaseInfo.cameraPos.z;
+          if (cx * cx + cy * cy + cz * cz < CULL_R2) flakeScale = 0.0001;
+        }
+      }
+
       dummy.position.set(f.x, f.y, f.z);
       dummy.quaternion.copy(cameraQuat);
-      dummy.scale.setScalar(f.scale);
+      dummy.scale.setScalar(flakeScale);
       dummy.updateMatrix();
       snowInstanced.setMatrixAt(i, dummy.matrix);
     }

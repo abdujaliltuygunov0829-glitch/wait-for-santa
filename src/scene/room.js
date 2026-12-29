@@ -99,6 +99,25 @@ function createFabricMaps(style = 'plaid') {
       bg.beginPath(); bg.moveTo(i, 0); bg.lineTo(i + size, size); bg.stroke();
       bg.beginPath(); bg.moveTo(i + size, 0); bg.lineTo(i, size); bg.stroke();
     }
+  } else if (style === 'patchwork') {
+    // Cozy warm winter patchwork quilt (crimson, cream, pine, mustard squares + stitched dashed borders)
+    const swatches = ['#662a26', '#8d7b64', '#2c4a38', '#7a5832', '#4c322a', '#6b7566'];
+    const cell = 64;
+    for (let gy = 0; gy < 4; gy++) {
+      for (let gx = 0; gx < 4; gx++) {
+        g.fillStyle = swatches[(gx * 3 + gy * 5) % swatches.length];
+        g.fillRect(gx * cell, gy * cell, cell, cell);
+        // Subtle inner cross-stitching lines
+        g.strokeStyle = 'rgba(235, 220, 192, 0.28)';
+        g.lineWidth = 2;
+        g.setLineDash([5, 5]);
+        g.strokeRect(gx * cell + 3, gy * cell + 3, cell - 6, cell - 6);
+        bg.strokeStyle = '#383838';
+        bg.lineWidth = 3;
+        bg.strokeRect(gx * cell, gy * cell, cell, cell);
+      }
+    }
+    g.setLineDash([]);
   } else {
     // Muted woven pine-grey flannel sofa cushion
     g.fillStyle = '#485950';
@@ -133,25 +152,71 @@ function createFabricMaps(style = 'plaid') {
   return { map, bumpMap };
 }
 
-// Builds a soft beveled rectangular cushion with slight organic sagging creases (NO smooth spheres/eggs!)
-function createSoftCushionMesh(w, h, d, material, seed = 0) {
-  const geo = new RoundedBoxGeometry(w, h, d, 4, Math.min(w, h, d) * 0.24);
+// Builds a plump beveled rectangular pillow with organic creases + stitched perimeter seam piping!
+function createSoftCushionMesh(w, h, d, material, seed = 0, pipingMat = null) {
+  const group = new THREE.Group();
+  const geo = new RoundedBoxGeometry(w, h, d, 5, Math.min(w, h, d) * 0.28);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
     const nx = x / (w * 0.5);
     const nz = z / (d * 0.5);
-    // Gentle pillow plumpness in middle + subtle fabric crease waves
-    const puff = (1 - 0.14 * (nx * nx + nz * nz)) * (y >= 0 ? 1.04 : 0.98);
-    const crease = Math.sin(x * 7.5 + seed) * Math.cos(z * 6.5 - seed) * 0.012;
+    // Plump stuffed pillow center + soft organic pinch at corners & fabric wrinkles
+    const puff = (1 - 0.18 * (nx * nx + nz * nz)) * (y >= 0 ? 1.07 : 0.96);
+    const crease = Math.sin(x * 8.2 + seed) * Math.cos(z * 7.1 - seed) * 0.015;
     pos.setXYZ(i, x, y * puff + crease, z);
   }
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
-  return mesh;
+  mesh.castShadow = true;
+  group.add(mesh);
+
+  // Subtle stitched seam piping cord around the pillow's mid-edge so it reads unmistakably as sewn cloth
+  if (pipingMat) {
+    const rx = w * 0.495;
+    const rz = d * 0.495;
+    const pts = [
+      new THREE.Vector3(-rx, 0, -rz * 0.85),
+      new THREE.Vector3(0, 0.008, -rz),
+      new THREE.Vector3(rx, 0, -rz * 0.85),
+      new THREE.Vector3(rx, 0, rz * 0.85),
+      new THREE.Vector3(0, 0.006, rz),
+      new THREE.Vector3(-rx, 0, rz * 0.85)
+    ];
+    const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.25);
+    const piping = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.007, 5, true), pipingMat);
+    group.add(piping);
+  }
+
+  return group;
+}
+
+// Human-scale wooden dining-chair back supporting the draped blanket fort corners
+function buildDiningChairBack(woodMat) {
+  const g = new THREE.Group();
+  const postGeo = new THREE.CylinderGeometry(0.018, 0.022, 0.96, 8);
+  const postL = new THREE.Mesh(postGeo, woodMat);
+  postL.position.set(0, 0.48, -0.22);
+  const postR = new THREE.Mesh(postGeo, woodMat);
+  postR.position.set(0, 0.48, 0.22);
+
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.075, 0.50), woodMat);
+  topRail.position.set(0, 0.95, 0);
+  const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.042, 0.44), woodMat);
+  midRail.position.set(0, 0.56, 0);
+
+  g.add(postL, postR, topRail, midRail);
+
+  const spindleGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.38, 6);
+  for (const sz of [-0.12, 0, 0.12]) {
+    const sp = new THREE.Mesh(spindleGeo, woodMat);
+    sp.position.set(0, 0.75, sz);
+    g.add(sp);
+  }
+  return g;
 }
 
 function buildWindowFrame(width, height, frostMat, trimMat) {
@@ -387,124 +452,193 @@ export function createRoom(scene) {
   roomGroup.add(sideTable, lampShade);
 
   // =========================================================================
-  // AUTHENTIC 3D PILLOW CASTLE / BLANKET FORT (pulled back to z = 2.95..4.55)
-  // Stackable beveled rectangular cushions (RoundedBoxGeometry) + draped sagging blanket roof
+  // UNMISTAKABLE 3D BLANKET & PILLOW CASTLE (z = 2.91..4.55)
+  // - Draped patchwork/plaid blanket overhang visibly framing top-left & top-right 10-14% corners
+  // - Two tilted dark wooden dining-chair backs supporting the outer draped blanket corners
+  // - Thin warm fairy-light wire tucked right under the front inner blanket seam (OFF at 0:04.0!)
+  // - Mismatched organically tilted pillows with stitched seam piping + draped front throw quilt
   // =========================================================================
   const fortGroup = new THREE.Group();
   fortGroup.name = 'PillowCastle';
 
   const plaidMaps = createFabricMaps('plaid');
+  const patchMaps = createFabricMaps('patchwork');
   const creamMaps = createFabricMaps('quilt_cream');
   const pineMaps = createFabricMaps('flannel_pine');
 
   const blanketMat = new THREE.MeshStandardMaterial({
     map: plaidMaps.map,
     bumpMap: plaidMaps.bumpMap,
-    bumpScale: 0.018,
-    roughness: 0.92,
+    bumpScale: 0.022,
+    roughness: 0.94,
+    metalness: 0.0,
+    side: THREE.DoubleSide
+  });
+  const patchworkMat = new THREE.MeshStandardMaterial({
+    map: patchMaps.map,
+    bumpMap: patchMaps.bumpMap,
+    bumpScale: 0.024,
+    roughness: 0.94,
+    metalness: 0.0,
     side: THREE.DoubleSide
   });
   const creamCushionMat = new THREE.MeshStandardMaterial({
     map: creamMaps.map,
     bumpMap: creamMaps.bumpMap,
-    bumpScale: 0.022,
-    roughness: 0.9
+    bumpScale: 0.024,
+    roughness: 0.93,
+    metalness: 0.0
   });
   const pineCushionMat = new THREE.MeshStandardMaterial({
     map: pineMaps.map,
     bumpMap: pineMaps.bumpMap,
-    bumpScale: 0.018,
-    roughness: 0.92
+    bumpScale: 0.022,
+    roughness: 0.94,
+    metalness: 0.0
   });
+  const pipingCreamMat = new THREE.MeshStandardMaterial({ color: '#5b4f41', roughness: 0.95 });
+  const pipingPineMat = new THREE.MeshStandardMaterial({ color: '#26332c', roughness: 0.95 });
+  const pipingPlaidMat = new THREE.MeshStandardMaterial({ color: '#3b1c1a', roughness: 0.95 });
 
   // Floor quilted mattress pad
   const floorMatPad = createSoftCushionMesh(2.7, 0.12, 1.9, blanketMat, 0.3);
   floorMatPad.position.set(0, 0.06, 3.82);
   fortGroup.add(floorMatPad);
 
-  // Lower front cushion parapet & armrests tucked neatly BELOW the sniper barrel (y = 0.22, z = 2.96)
-  const frontArmL = createSoftCushionMesh(0.88, 0.24, 0.42, creamCushionMat, 1.1);
-  frontArmL.position.set(-0.56, 0.19, 2.96);
-  frontArmL.rotation.set(0.06, 0.12, 0.02);
+  // Mismatched, organically tilted (±6-12°) plump beveled pillows with stitched seam piping beneath sniper barrel
+  const frontPillowL = createSoftCushionMesh(0.76, 0.25, 0.44, creamCushionMat, 1.1, pipingCreamMat);
+  frontPillowL.position.set(-0.56, 0.19, 2.98);
+  frontPillowL.rotation.set(0.11, 0.19, 0.13); // ~+11 deg yaw, +7.5 deg roll tilt
 
-  const frontArmR = createSoftCushionMesh(0.88, 0.24, 0.42, pineCushionMat, 2.3);
-  frontArmR.position.set(0.56, 0.19, 2.96);
-  frontArmR.rotation.set(0.06, -0.12, -0.02);
+  const frontPillowR = createSoftCushionMesh(0.72, 0.22, 0.40, pineCushionMat, 2.7, pipingPineMat);
+  frontPillowR.position.set(0.55, 0.17, 3.01);
+  frontPillowR.rotation.set(0.08, -0.17, -0.15); // mismatched lower/tilted couch pillow
 
-  // Low center cushion dip so sniper barrel extends cleanly forward over the parapet
-  const frontDip = createSoftCushionMesh(0.54, 0.17, 0.38, blanketMat, 3.4);
-  frontDip.position.set(0, 0.14, 2.98);
-  fortGroup.add(frontArmL, frontArmR, frontDip);
+  const frontPillowCenter = createSoftCushionMesh(0.52, 0.15, 0.36, patchworkMat, 4.3, pipingPlaidMat);
+  frontPillowCenter.position.set(-0.04, 0.12, 3.03);
+  frontPillowCenter.rotation.set(0.05, 0.12, -0.09);
 
-  // Left side fort wall: 2 stacked rectangular sofa cushions high (pulled wide to x = -1.28 for wide sightlines!)
-  const leftBase = createSoftCushionMesh(0.42, 0.46, 0.98, pineCushionMat, 4.1);
-  leftBase.position.set(-1.28, 0.28, 3.58);
-  leftBase.rotation.set(0.02, 0.16, -0.08);
-  const leftTop = createSoftCushionMesh(0.40, 0.44, 0.92, creamCushionMat, 5.2);
-  leftTop.position.set(-1.24, 0.72, 3.66);
-  leftTop.rotation.set(-0.02, 0.12, 0.07);
+  fortGroup.add(frontPillowL, frontPillowR, frontPillowCenter);
 
-  // Right side fort wall: 2 stacked rectangular sofa cushions high (x = +1.28)
-  const rightBase = createSoftCushionMesh(0.42, 0.46, 0.98, creamCushionMat, 6.3);
-  rightBase.position.set(1.28, 0.28, 3.58);
-  rightBase.rotation.set(0.02, -0.16, 0.08);
-  const rightTop = createSoftCushionMesh(0.40, 0.44, 0.92, pineCushionMat, 7.4);
-  rightTop.position.set(1.24, 0.72, 3.66);
-  rightTop.rotation.set(-0.02, -0.12, -0.07);
+  // Unevenly draped folded patterned throw quilt slung over the front sill beneath the snow-sniper barrel
+  const throwGeo = new THREE.PlaneGeometry(1.18, 0.56, 18, 10);
+  throwGeo.rotateX(-Math.PI / 2);
+  const tPos = throwGeo.attributes.position;
+  for (let i = 0; i < tPos.count; i++) {
+    const tx = tPos.getX(i); // -0.59 .. +0.59
+    const tz = tPos.getZ(i); // -0.28 .. +0.28
+    // Drape asymmetrically over the center-left and center-right front cushions
+    const sillArch = Math.cos((tz / 0.28) * Math.PI * 0.5) * 0.085;
+    const asymDip = 0.028 * Math.sin(tx * 4.5 + 0.7) - 0.022 * (tx > 0 ? tx : -tx * 0.4);
+    const folds = Math.sin(tx * 16.0 + tz * 9.0) * 0.011;
+    const frontDrop = tz < -0.12 ? (tz + 0.12) * 0.52 : 0;
+    tPos.setY(i, 0.18 + sillArch + asymDip + folds + frontDrop);
+  }
+  throwGeo.computeVertexNormals();
+  const frontThrowQuilt = new THREE.Mesh(throwGeo, patchworkMat);
+  frontThrowQuilt.position.set(-0.06, 0, 2.98);
+  frontThrowQuilt.rotation.y = 0.08;
+  frontThrowQuilt.receiveShadow = true;
+  fortGroup.add(frontThrowQuilt);
 
+  // Human-scale tilted dark wooden dining-chair backs supporting outer left & right draped blanket corners
+  const chairLeft = buildDiningChairBack(darkWoodMat);
+  chairLeft.position.set(-0.98, 0, 3.06);
+  chairLeft.rotation.set(0.03, 0.34, 0.08);
+  const chairRight = buildDiningChairBack(darkWoodMat);
+  chairRight.position.set(0.98, 0, 3.06);
+  chairRight.rotation.set(0.03, -0.34, -0.08);
+  fortGroup.add(chairLeft, chairRight);
+
+  // Side sofa cushion stacks tucked snugly beside the chair backs
+  const leftBase = createSoftCushionMesh(0.40, 0.44, 0.94, pineCushionMat, 4.1, pipingPineMat);
+  leftBase.position.set(-1.18, 0.26, 3.64);
+  leftBase.rotation.set(0.02, 0.18, -0.09);
+  const leftTop = createSoftCushionMesh(0.38, 0.42, 0.86, creamCushionMat, 5.2, pipingCreamMat);
+  leftTop.position.set(-1.15, 0.68, 3.72);
+  leftTop.rotation.set(-0.03, 0.13, 0.10);
+
+  const rightBase = createSoftCushionMesh(0.40, 0.44, 0.94, creamCushionMat, 6.3, pipingCreamMat);
+  rightBase.position.set(1.18, 0.26, 3.64);
+  rightBase.rotation.set(0.02, -0.18, 0.09);
+  const rightTop = createSoftCushionMesh(0.38, 0.42, 0.86, pineCushionMat, 7.4, pipingPineMat);
+  rightTop.position.set(1.15, 0.68, 3.72);
+  rightTop.rotation.set(-0.03, -0.13, -0.10);
   fortGroup.add(leftBase, leftTop, rightBase, rightTop);
 
-  // Softly draped sagging plaid blanket canopy overhang spanning top-left & top-right outer view borders
-  const canopyGeo = new THREE.PlaneGeometry(2.85, 1.55, 18, 10);
+  // Helper returning exact blanket arch height Y for a given X at the front canopy edge (z = 2.92):
+  //   x = 0 -> y = 1.15m (central sightline wide open!)
+  //   |x| = 0.60 -> y = 1.03m, |x| = 0.90 -> y = 0.87m (frames top-left & top-right 10-14% corners!)
+  function canopyArchY(x) {
+    const nx = x / 1.24;
+    return 1.155 - 0.39 * (nx * nx) - 0.025 * Math.cos(nx * Math.PI * 1.5);
+  }
+
+  // Softly sagging plaid/quilt blanket canopy overhang draped across the chair backs!
+  const canopyGeo = new THREE.PlaneGeometry(2.56, 1.66, 24, 12);
   canopyGeo.rotateX(Math.PI / 2);
   const cPos = canopyGeo.attributes.position;
   for (let i = 0; i < cPos.count; i++) {
-    const cx = cPos.getX(i); // -1.42 .. +1.42
-    const cz = cPos.getZ(i); // -0.77 .. +0.77
-    const nx = cx / 1.42;
-    // Arched roof sagging gently in the middle and draping down cleanly onto the side cushion stacks!
-    const archY = 1.16 - 0.34 * (nx * nx) - 0.07 * Math.cos(nx * Math.PI);
-    const foldWave = Math.sin(cz * 7.0 + cx * 2.5) * 0.018;
-    // Slight raised peek lip at front edge so top sightline stays generous
-    const frontLip = cz < -0.45 ? (-cz - 0.45) * 0.18 : 0;
-    cPos.setY(i, archY + foldWave + frontLip);
+    const cx = cPos.getX(i); // -1.28 .. +1.28
+    const cz = cPos.getZ(i); // -0.83 .. +0.83 (front edge at cz = -0.83 -> world z = 2.91)
+    const archY = canopyArchY(cx);
+    // Gentle sagging belly behind the front edge + organic woven cloth drape folds
+    const frontSag = cz < -0.55 ? -Math.abs(cx) * 0.035 : 0;
+    const midBelly = -0.04 * Math.cos((cz / 0.83) * Math.PI * 0.5) * (1 - Math.min(1, Math.abs(cx) / 1.2));
+    const foldWave = Math.sin(cx * 9.0 + cz * 3.5) * 0.015 + Math.cos(cz * 7.2) * 0.010;
+    cPos.setY(i, archY + frontSag + midBelly + foldWave);
   }
   canopyGeo.computeVertexNormals();
   const canopy = new THREE.Mesh(canopyGeo, blanketMat);
-  canopy.position.set(0, 0, 3.80);
+  canopy.position.set(0, 0, 3.74);
   fortGroup.add(canopy);
 
-  // Pinned tiny warm fairy-light bulbs pushed 0.06m down off the blanket canopy seam (zero clipped ceiling crescents!)
+  // Thin dark fairy-light wire + warm glowing bulbs tucked visibly right under the front inner blanket seam!
+  const wirePts = [];
+  for (let i = 0; i <= 16; i++) {
+    const u = (i / 16) * 2 - 1;
+    const wx = u * 1.04;
+    const wy = canopyArchY(wx) - 0.030 - Math.abs(wx) * 0.025;
+    wirePts.push(new THREE.Vector3(wx, wy, 2.96));
+  }
+  const wireCurve = new THREE.CatmullRomCurve3(wirePts);
+  const fortWireMat = new THREE.MeshStandardMaterial({ color: '#1b1d1b', roughness: 0.9 });
+  const fortWire = new THREE.Mesh(new THREE.TubeGeometry(wireCurve, 28, 0.0035, 5, false), fortWireMat);
+  fortGroup.add(fortWire);
+
   const fortBulbMat = new THREE.MeshStandardMaterial({
     color: '#ffe6ad',
     emissive: new THREE.Color('#ffaa44'),
     emissiveIntensity: 2.2,
     roughness: 0.3
   });
-  const fortBulbCount = 11;
-  const fortBulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.016, 6, 6), fortBulbMat, fortBulbCount);
+  const fortBulbCount = 13;
+  const fortBulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.014, 6, 6), fortBulbMat, fortBulbCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < fortBulbCount; i++) {
-    const u = (i / (fortBulbCount - 1)) * 2 - 1;
-    const bx = u * 1.22;
-    const by = 1.07 - 0.34 * (u * u) - 0.05 * Math.cos(u * Math.PI); // 0.06m cleanly below canopy seam
-    dummy.position.set(bx, by, 3.09);
+    const pt = wireCurve.getPoint(i / (fortBulbCount - 1));
+    dummy.position.set(pt.x, pt.y - 0.012, pt.z);
     dummy.updateMatrix();
     fortBulbs.setMatrixAt(i, dummy.matrix);
   }
   fortBulbs.instanceMatrix.needsUpdate = true;
   fortGroup.add(fortBulbs);
 
-  // Helper to smoothly clear the pillow fort canopy & front-right cushions out of frame during stand-up!
+  // Helper to smoothly clear the pillow fort canopy, throw quilt, chairs & front pillows out of frame during Act 3 stand-up!
   function setFortStandClearance(u) {
     const t = Math.max(0, Math.min(1, u));
-    // Lower front parapet & gently drop canopy behind/away so no giant pillow clips bottom-right view
-    frontArmL.position.y = 0.19 - t * 0.45;
-    frontArmR.position.y = 0.19 - t * 0.45;
-    frontDip.position.y = 0.14 - t * 0.40;
-    canopy.position.z = 3.80 + t * 1.4;
-    canopy.position.y = t * 0.55;
-    canopy.visible = t < 0.85;
+    frontPillowL.position.y = 0.19 - t * 0.48;
+    frontPillowR.position.y = 0.17 - t * 0.48;
+    frontPillowCenter.position.y = 0.12 - t * 0.42;
+    frontThrowQuilt.position.y = -t * 0.46;
+    canopy.position.z = 3.74 + t * 1.45;
+    canopy.position.y = t * 0.65;
+    canopy.visible = t < 0.82;
+    fortWire.position.y = t * 0.65;
+    fortWire.position.z = t * 1.45;
+    fortWire.visible = t < 0.82;
+    chairLeft.position.x = -0.98 - t * 0.65;
+    chairRight.position.x = 0.98 + t * 0.65;
   }
 
   function setFortBulbsLit(lit, intensity = 2.2) {
