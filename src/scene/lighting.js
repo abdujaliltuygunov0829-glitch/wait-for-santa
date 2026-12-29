@@ -128,7 +128,32 @@ export function createLighting(scene, roomRefs, propsRefs) {
   const zombieUnderLight = new THREE.SpotLight(0x6fa8dc, 0, 2.25, Math.PI / 5.2, 0.72, 1.5);
   scene.add(zombieUnderLight, zombieUnderLight.target);
 
+  // Disable Act 3/4 lights until needed so Act 1/2 fragment shaders stay lean!
+  emergencyPulse.visible = false;
+  doorwayFlood.visible = false;
+  rightWallBounce.visible = false;
+  zombieUnderLight.visible = false;
+
   let doorStrength = 0;
+
+  function setActLightsVisibility(mode) {
+    const warmOn = mode === 'act1' || mode === 'flicker' || mode === 'act3_heroic' || mode === 'act3_silence';
+    warmLamp.visible = warmOn;
+    warmHearth.visible = warmOn;
+    fortFairyLight.visible = mode === 'act1' || mode === 'flicker' || mode === 'act3_heroic';
+    for (let i = 0; i < treeRgbLights.length; i++) {
+      treeRgbLights[i].visible = warmOn;
+    }
+
+    const act3On = mode === 'act3_heroic' || mode === 'act3_silence' || mode === 'act4';
+    doorwayFlood.visible = act3On;
+    rightWallBounce.visible = act3On;
+    zombieUnderLight.visible = mode === 'act4';
+
+    moonFillR.visible = mode !== 'act4';
+    globeGlint.visible = mode === 'act1' || mode === 'act2';
+    emergencyPulse.visible = mode === 'act2_p3';
+  }
 
   function update(gameTime, dt, phaseInfo) {
     const {
@@ -145,6 +170,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
     } = phaseInfo;
 
     if (isAct1) {
+      setActLightsVisibility('act1');
       hemi.color.setHex(0xffdfb5);
       hemi.groundColor.setHex(0x2d1d13);
       hemi.intensity = 0.65;
@@ -177,6 +203,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
     }
 
     if (isBlackoutFlicker) {
+      setActLightsVisibility('flicker');
       const flick = Math.sin(gameTime * 95) > 0.2 ? 1 : 0;
       warmLamp.intensity = flick * 4.5;
       fortFairyLight.intensity = flick * 2.0;
@@ -190,6 +217,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
     }
 
     if (isAct2) {
+      setActLightsVisibility(isPhase3 ? 'act2_p3' : 'act2');
       warmLamp.intensity = 0;
       fortFairyLight.intensity = 0;
       warmHearth.intensity = 0;
@@ -232,6 +260,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
     // ACT 3 HEROIC (0.0 - 3.0s after 1:30): Switch heroShadowSpot to blinding right-wall doorway backlight
     // + softly flicker Christmas tree RGB lights & warm hearth glow back ON!
     if (isAct3Heroic) {
+      setActLightsVisibility('act3_heroic');
       doorStrength = Math.min(1, doorStrength + dt * 5.0);
       const warmFlick = 0.72 + 0.28 * Math.sin(gameTime * 22);
 
@@ -271,6 +300,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
 
     // ACT 3 SILENT RELIEF BEAT (3.0 - 5.0s): Warm lights gutter gently dimmer while cold doorway blizzard dominates
     if (isAct3Silence) {
+      setActLightsVisibility('act3_silence');
       warmLamp.intensity *= Math.exp(-1.2 * dt);
       warmHearth.intensity *= Math.exp(-1.1 * dt);
       fortFairyLight.intensity = 0;
@@ -291,6 +321,7 @@ export function createLighting(scene, roomRefs, propsRefs) {
     // ACT 4 GRIN & ZOMBIE LUNGE: Moody icy slate-blue upward SpotLight (#6fa8dc, narrow cone, ~60% toned down)
     // Pulls back doorway rim overlap so Santa's dark eye sockets, bloody mouth & crimson coat keep rich horror contrast!
     if (isAct4) {
+      setActLightsVisibility('act4');
       warmLamp.intensity = 0;
       warmHearth.intensity = 0;
       treeRgbLights.forEach((l) => (l.intensity = 0));

@@ -24,13 +24,16 @@ export function createSnowSniper(camera) {
     roughness: 0.12,
     metalness: 0.85
   });
+  // Clear glossy chamber tube without expensive full-scene transmission FBO double-render pass!
   const chamberMat = new THREE.MeshPhysicalMaterial({
     color: '#d8eefc',
-    roughness: 0.12,
-    transmission: 0.72,
+    roughness: 0.10,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
     transparent: true,
-    opacity: 0.42,
-    ior: 1.45
+    opacity: 0.28,
+    depthWrite: false
   });
   const snowballMat = new THREE.MeshStandardMaterial({
     color: '#eef6ff',
@@ -238,6 +241,8 @@ export function createSnowSniper(camera) {
     gunRoot.visible = v;
   }
 
+  const tmpGunPos = new THREE.Vector3();
+
   function update(dt, elapsed, sway = { swayX: 0, swayY: 0, scopeBlend: 0 }) {
     if (fireCooldown > 0) fireCooldown -= dt;
 
@@ -274,9 +279,9 @@ export function createSnowSniper(camera) {
     }
     pumpGroup.position.z = pumpHomeZ + pumpOffset;
 
-    // Interpolate between hip-fire and ADS scope eye position
+    // Interpolate between hip-fire and ADS scope eye position (zero per-frame Vector3 allocation)
     const sb = reloading ? 0 : sway.scopeBlend || 0;
-    const basePos = new THREE.Vector3().lerpVectors(hipOffset, adsOffset, sb);
+    tmpGunPos.lerpVectors(hipOffset, adsOffset, sb);
 
     // Optical lens overlay fades in crisply when zoomed in (> 0.45)
     if (scopeOverlay) {
@@ -291,9 +296,9 @@ export function createSnowSniper(camera) {
     const lowerDrop = loweredProgress * 0.34;
 
     gunRoot.position.set(
-      basePos.x + bobX - sway.swayX * 0.28,
-      basePos.y + bobY - reloadDrop - lowerDrop + sway.swayY * 0.28,
-      basePos.z + recoilZ
+      tmpGunPos.x + bobX - sway.swayX * 0.28,
+      tmpGunPos.y + bobY - reloadDrop - lowerDrop + sway.swayY * 0.28,
+      tmpGunPos.z + recoilZ
     );
     gunRoot.rotation.set(
       0.03 + recoilPitch * (1 - sb * 0.5) - reloadTilt * 0.4 - loweredProgress * 0.55,

@@ -171,7 +171,7 @@ function createSoftCushionMesh(w, h, d, material, seed = 0, pipingMat = null) {
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
-  mesh.castShadow = true;
+  mesh.castShadow = false; // Static fort pillows receive shadows without redundant shadow-map passes
   group.add(mesh);
 
   // Subtle stitched seam piping cord around the pillow's mid-edge so it reads unmistakably as sewn cloth
@@ -194,25 +194,28 @@ function createSoftCushionMesh(w, h, d, material, seed = 0, pipingMat = null) {
   return group;
 }
 
-// Human-scale wooden dining-chair back supporting the draped blanket fort corners
+// Cached shared geometries for human-scale wooden dining-chair backs supporting draped fort corners
+const CHAIR_POST_GEO = new THREE.CylinderGeometry(0.018, 0.022, 0.96, 8);
+const CHAIR_TOP_RAIL_GEO = new THREE.BoxGeometry(0.042, 0.075, 0.50);
+const CHAIR_MID_RAIL_GEO = new THREE.BoxGeometry(0.032, 0.042, 0.44);
+const CHAIR_SPINDLE_GEO = new THREE.CylinderGeometry(0.009, 0.009, 0.38, 6);
+
 function buildDiningChairBack(woodMat) {
   const g = new THREE.Group();
-  const postGeo = new THREE.CylinderGeometry(0.018, 0.022, 0.96, 8);
-  const postL = new THREE.Mesh(postGeo, woodMat);
+  const postL = new THREE.Mesh(CHAIR_POST_GEO, woodMat);
   postL.position.set(0, 0.48, -0.22);
-  const postR = new THREE.Mesh(postGeo, woodMat);
+  const postR = new THREE.Mesh(CHAIR_POST_GEO, woodMat);
   postR.position.set(0, 0.48, 0.22);
 
-  const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.075, 0.50), woodMat);
+  const topRail = new THREE.Mesh(CHAIR_TOP_RAIL_GEO, woodMat);
   topRail.position.set(0, 0.95, 0);
-  const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.042, 0.44), woodMat);
+  const midRail = new THREE.Mesh(CHAIR_MID_RAIL_GEO, woodMat);
   midRail.position.set(0, 0.56, 0);
 
   g.add(postL, postR, topRail, midRail);
 
-  const spindleGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.38, 6);
   for (const sz of [-0.12, 0, 0.12]) {
-    const sp = new THREE.Mesh(spindleGeo, woodMat);
+    const sp = new THREE.Mesh(CHAIR_SPINDLE_GEO, woodMat);
     sp.position.set(0, 0.75, sz);
     g.add(sp);
   }

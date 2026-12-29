@@ -265,18 +265,36 @@ export function loadStageA() {
   return stageAPromise;
 }
 
+// Yield cleanly to the browser between heavy FBX/GLB parses so main thread never stutters during gameplay
+function yieldToFrame() {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
 export function loadStageB() {
   if (stageBPromise) return stageBPromise;
   loadStatus.stageB = 'loading';
-  stageBPromise = Promise.all([
-    loadFBXFile('santa.fbx'),
-    loadFBXFile('santa_idle.fbx'),
-    loadFBXFile('santa_walk.fbx'),
-    loadFBXFile('santa_chop.fbx'),
-    loadFBXFile('santa_lunge.fbx'),
-    loadGLBFile('axe.glb')
-  ])
-    .then(([santaFbx, idleFbx, walkFbx, chopFbx, lungeFbx, axeGltf]) => {
+  stageBPromise = (async () => {
+    try {
+      // Load & parse Stage B assets SEQUENTIALLY with idle yields between files (zero burst hitch!)
+      const santaFbx = await loadFBXFile('santa.fbx');
+      await yieldToFrame();
+      const idleFbx = await loadFBXFile('santa_idle.fbx');
+      await yieldToFrame();
+      const walkFbx = await loadFBXFile('santa_walk.fbx');
+      await yieldToFrame();
+      const chopFbx = await loadFBXFile('santa_chop.fbx');
+      await yieldToFrame();
+      const lungeFbx = await loadFBXFile('santa_lunge.fbx');
+      await yieldToFrame();
+      const axeGltf = await loadGLBFile('axe.glb');
+      await yieldToFrame();
+
       stageBData = {
         santaFbx,
         clips: {
@@ -288,14 +306,14 @@ export function loadStageB() {
         axeGltf
       };
       loadStatus.stageB = 'ready';
-      console.info('[wait-for-santa] Stage B ready (Santa rig + 4 animations + axe.glb)');
+      console.info('[wait-for-santa] Stage B ready (sequential load: Santa rig + 4 animations + axe.glb)');
       return stageBData;
-    })
-    .catch((err) => {
+    } catch (err) {
       loadStatus.stageB = 'error';
       console.error('[wait-for-santa] Stage B load failed:', err);
       throw err;
-    });
+    }
+  })();
   return stageBPromise;
 }
 

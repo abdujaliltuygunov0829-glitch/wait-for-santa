@@ -216,18 +216,19 @@ function buildHeroSnowGlobe() {
   win.position.set(0, -0.064, 0.047);
   globeGroup.add(cabinBody, roof, win);
 
+  // Crystal-clear glossy glass without expensive full-scene transmission FBO double-render pass!
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: '#d8ecff',
     emissive: new THREE.Color('#70b8ff'),
     emissiveIntensity: 0.0,
-    roughness: 0.08,
-    metalness: 0.02,
-    transmission: 0.86,
-    ior: 1.48,
-    thickness: 0.12,
+    roughness: 0.06,
+    metalness: 0.04,
     clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.92,
     transparent: true,
-    opacity: 0.94
+    opacity: 0.30,
+    depthWrite: false
   });
   globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(0.20, 22, 18), glassMat));
   return { globeGroup, cabinWindowMat, glassMat };

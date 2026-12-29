@@ -22,6 +22,8 @@ const _localAxis = new THREE.Vector3();
 const _deltaQ = new THREE.Quaternion();
 const _tmpV1 = new THREE.Vector3();
 const _tmpV2 = new THREE.Vector3();
+const _tmpV3 = new THREE.Vector3();
+const _tmpLook = new THREE.Vector3();
 const _tmpQ1 = new THREE.Quaternion();
 
 // Rotates a bone around a world-space axis cleanly on top of AnimationMixer output (gimbal-free!)
@@ -196,7 +198,9 @@ export function createSantaClimax(scene, callbacks = {}) {
   let seqTime = 0;
 
   let fDoorSmash = false;
+  let fThiefBehindTree = false;
   let fThiefShowcase = false;
+  let fThiefStartle = false;
   let fWalkStarted = false;
   let fChopStarted = false;
   let fAxeChop = false;
@@ -228,7 +232,9 @@ export function createSantaClimax(scene, callbacks = {}) {
     active = true;
     seqTime = 0;
     fDoorSmash = false;
+    fThiefBehindTree = false;
     fThiefShowcase = false;
+    fThiefStartle = false;
     fWalkStarted = false;
     fChopStarted = false;
     fAxeChop = false;
@@ -306,6 +312,11 @@ export function createSantaClimax(scene, callbacks = {}) {
         fDoorSmash = true;
         if (callbacks.onDoorSmash) callbacks.onDoorSmash();
       }
+      // Spawn Thief behind the Christmas tree shadow while player rises & looks toward right doorway (zero pop-in!)
+      if (seqTime >= 0.65 && !fThiefBehindTree) {
+        fThiefBehindTree = true;
+        if (callbacks.onThiefSpawnBehindTree) callbacks.onThiefSpawnBehindTree();
+      }
       root.visible = true;
       root.position.copy(thresholdPos);
       root.rotation.y = YAW_INTO_ROOM;
@@ -317,7 +328,8 @@ export function createSantaClimax(scene, callbacks = {}) {
       if (onStandProgress) onStandProgress(standU);
       playerCam.setCinematicFov(62);
       // Frame the blazing backlit doorway with Santa's towering silhouette pausing in the threshold
-      playerCam.setCinematicLookAt(new THREE.Vector3(4.15, 1.32, -1.05), 3.8);
+      _tmpLook.set(4.15, 1.32, -1.05);
+      playerCam.setCinematicLookAt(_tmpLook, 3.8);
       return;
     }
 
@@ -334,11 +346,15 @@ export function createSantaClimax(scene, callbacks = {}) {
         if (callbacks.onThiefShowcase) callbacks.onThiefShowcase();
       }
 
-      // Begin Santa's heavy stride out of the threshold at 3.70s so he arrives beside Thief smoothly in Beat 3
+      // Begin Santa's heavy stride out of the threshold at 3.70s -> startle Thief into turning & stumbling!
       if (seqTime >= 3.70) {
         if (!fWalkStarted) {
           fWalkStarted = true;
           playAction('walk', 0.18);
+        }
+        if (!fThiefStartle) {
+          fThiefStartle = true;
+          if (callbacks.onThiefStartle) callbacks.onThiefStartle(root.position);
         }
         const walkU = Math.min(1, (seqTime - 3.70) / 0.88);
         root.position.lerpVectors(thresholdPos, chopStandPos, walkU);
@@ -386,7 +402,8 @@ export function createSantaClimax(scene, callbacks = {}) {
         playerCam.setCinematicLookAt(headTrack, 4.8);
       } else {
         // Frame Santa swinging the bloody axe squarely across Thief's neck/shoulder line
-        playerCam.setCinematicLookAt(new THREE.Vector3(1.36, 1.15, -1.10), 5.2);
+        _tmpLook.set(1.36, 1.15, -1.10);
+        playerCam.setCinematicLookAt(_tmpLook, 5.2);
       }
       return;
     }
@@ -409,7 +426,8 @@ export function createSantaClimax(scene, callbacks = {}) {
 
       playerCam.setCinematicFov(48);
       // Glide smoothly up onto Santa's massive backlit shoulders heaving slowly in dead silence
-      playerCam.setCinematicLookAt(new THREE.Vector3(root.position.x, 1.54, root.position.z), 3.0);
+      _tmpLook.set(root.position.x, 1.54, root.position.z);
+      playerCam.setCinematicLookAt(_tmpLook, 3.0);
       return;
     }
 
@@ -479,8 +497,8 @@ export function createSantaClimax(scene, callbacks = {}) {
         applyWorldAxisTwist(bones.Head, toCamDir, kiraRollRad);
 
         // Subtle upward/downward manic pitch shudder perpendicular to camera vector
-        const rightAxis = new THREE.Vector3().crossVectors(WORLD_UP, toCamDir).normalize();
-        applyWorldAxisTwist(bones.Head, rightAxis, -0.05 * twistEase + shudderHeadPitch);
+        _tmpV3.crossVectors(WORLD_UP, toCamDir).normalize();
+        applyWorldAxisTwist(bones.Head, _tmpV3, -0.05 * twistEase + shudderHeadPitch);
       }
 
       // Fade ON moody icy slate-blue upward under-light illuminating dark eye sockets, bloody mouth & crimson coat
@@ -548,13 +566,13 @@ export function createSantaClimax(scene, callbacks = {}) {
 
       // Lock camera pitch straight on Santa's upper chest/head height (1.48 - 1.55m) — NEVER dips to floor rug!
       const faceP = getFaceWorldPos();
-      const lockedLook = new THREE.Vector3(
+      _tmpLook.set(
         root.position.x,
         THREE.MathUtils.clamp(faceP.y, 1.48, 1.55),
         root.position.z
       );
       playerCam.setCinematicFov(22 + sprintU * 26);
-      playerCam.setCinematicLookAt(lockedLook, 16.0);
+      playerCam.setCinematicLookAt(_tmpLook, 16.0);
       playerCam.addShake(0.05 + sprintU * 0.14);
       return;
     }

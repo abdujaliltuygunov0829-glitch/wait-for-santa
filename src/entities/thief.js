@@ -1,11 +1,12 @@
-// Real 3D Rigged Mixamo Chimney Thief + Tight Bone-Driven Hitboxes + True Mesh Decapitation
+// Real 3D Rigged Mixamo Chimney Thief + Tight Bone-Driven Hitboxes + 1-Hit Retreat + True Mesh Decapitation
 // Strictly ZERO 2D sprite cutouts, ZERO primitive body shapes, ZERO inflated AABB hitboxes!
-// - Uses thief.fbx + thief_stalk.fbx, thief_hit.fbx, thief_death.fbx via shared modelLoader
-// - Tight bone-driven raycast hit zones synced every frame:
-//     Head/hood sphere (r=0.14m): CRITICAL HIT (stronger knockback, longer retreat, extra coal)
-//     Torso spheres (r=0.19m on Spine2/Spine1/Hips): STANDARD HIT
-//     Limb capsules (r=0.10-0.12m on arms/legs): GLANCING FLINCH (brief stagger, resumes sooner)
-// - True in-engine SkinnedMesh triangle split (head+hood vs body) with baked cannon-es rolling head!
+// - Tight bone-driven raycast hit zones synced every frame (zero per-frame Vector3 allocations):
+//     Head/hood sphere (r=0.14m): CRITICAL HIT -> 0.35s recoil, 4-5 coal, +2.0s breather bonus
+//     Torso spheres (r=0.18-0.19m on Spine2/Spine1/Hips): STANDARD HIT -> 0.42s recoil, 2-3 coal, standard breather
+//     Limb capsules (r=0.10-0.12m on arms/legs): GLANCING HIT -> 0.50s stagger, 1-2 coal, shorter breather
+//   ALL zones trigger immediate 1-hit retreat with isRetreating lock (zero duplicate triggers or mid-recoil steals).
+// - Natural Act 3 arrival: spawns behind Christmas tree shadow right after door smash, scurries velocity-aligned
+//   around front of tree with speed-matched footsteps, then startles/pivots/stumbles backward when Santa steps in!
 
 import * as THREE from 'three';
 import {
@@ -15,6 +16,27 @@ import {
   resolveStandardBones,
   sanitizeClipForRig
 } from './modelLoader.js';
+
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const _parentWorldQ = new THREE.Quaternion();
+const _localAxis = new THREE.Vector3();
+const _deltaQ = new THREE.Quaternion();
+
+function applyWorldAxisTwist(bone, worldAxis, angleRad) {
+  if (!bone || !bone.parent || Math.abs(angleRad) < 1e-5) return;
+  bone.parent.updateMatrixWorld(true);
+  bone.parent.getWorldQuaternion(_parentWorldQ);
+  _localAxis.copy(worldAxis).applyQuaternion(_parentWorldQ.invert()).normalize();
+  _deltaQ.setFromAxisAngle(_localAxis, angleRad);
+  bone.quaternion.premultiply(_deltaQ);
+  bone.updateMatrixWorld(true);
+}
+
+function wrapAnglePi(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
 
 function createGroundContactShadow() {
   const c = document.createElement('canvas');
@@ -39,7 +61,7 @@ function createGroundContactShadow() {
   return { plane, mat };
 }
 
-// Analytical ray-vs-sphere distance (returns distance t >= 0 along unit ray, or -1 if miss)
+// Analytical ray-vs-sphere distance (zero allocations)
 const _r2s = new THREE.Vector3();
 function intersectRaySphere(ray, center, radius) {
   _r2s.subVectors(center, ray.origin);
@@ -53,12 +75,11 @@ function intersectRaySphere(ray, center, radius) {
   return t >= 0 ? t : tca + thc;
 }
 
-// Analytical ray-vs-capsule (line segment A->B with radius r) returning closest ray t >= 0 or -1
+// Analytical ray-vs-capsule distance (zero allocations)
 const _capU = new THREE.Vector3();
 const _capW0 = new THREE.Vector3();
 const _capClosest = new THREE.Vector3();
 function intersectRayCapsule(ray, a, b, radius) {
-  // Closest point between infinite ray (origin + s*dir, s >= 0) and segment (a + t*(b-a), t in [0,1])
   _capU.subVectors(b, a);
   const segLenSq = _capU.lengthSq();
   if (segLenSq < 1e-6) return intersectRaySphere(ray, a, radius);
@@ -78,12 +99,10 @@ function intersectRayCapsule(ray, a, b, radius) {
   } else {
     t = THREE.MathUtils.clamp((eDot - bDot * dDot) / denom, 0, 1);
     s = Math.max(0, bDot * t - dDot);
-    // Re-clamp t for s >= 0
     t = THREE.MathUtils.clamp((eDot + s * bDot) / segLenSq, 0, 1);
   }
 
   _capClosest.copy(a).addScaledVector(_capU, t);
-  // Test ray against sphere placed at closest segment point for accurate entry hit distance
   return intersectRaySphere(ray, _capClosest, radius);
 }
 
@@ -221,7 +240,6 @@ function splitThiefHeadAndBody(rigRoot, skinnedMesh, bones, rigHeight) {
   parent.add(thiefBodyMesh);
   parent.add(thiefHeadAttached);
 
-  // Dark charred crimson/black neck-stump cap parented to Neck bone (hidden until decapitation)
   const stumpMat = new THREE.MeshStandardMaterial({
     color: '#2a090c',
     roughness: 0.72,
@@ -322,10 +340,11 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   root.visible = false;
   scene.add(root);
 
-  // Subtle toned-down cool pale-blue rim light (~38% dimmer so players scan silhouettes & listen for creaks!)
+  // Toned-down cool pale-blue rim light (strictly Act 2 only — disabled once t >= 90.0s!)
   const ACT2_RIM_INTENSITY = 1.05;
   const rimLight = new THREE.PointLight(0x8fb8e6, ACT2_RIM_INTENSITY, 2.6, 1.6);
   rimLight.position.set(0, 1.42, -0.45);
+  rimLight.visible = false;
   root.add(rimLight);
 
   const { plane: shadowPlane, mat: shadowMat } = createGroundContactShadow();
@@ -340,7 +359,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   let splitData = null;
   let rigReady = false;
 
-  // Bone-driven hit volumes synced every frame (zero inflated AABB!)
+  // Tight bone-driven hit volumes (synced in-place every frame with zero per-frame allocations)
   const hitSpheres = {
     head: { pos: new THREE.Vector3(), r: 0.14, zone: 'head' },
     spine2: { pos: new THREE.Vector3(), r: 0.19, zone: 'torso' },
@@ -357,6 +376,17 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.12, zone: 'limb', keyA: 'RightUpLeg', keyB: 'RightLeg' },
     { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.11, zone: 'limb', keyA: 'RightLeg', keyB: 'RightFoot' }
   ];
+
+  // Reusable scratch vectors (zero per-frame GC churn!)
+  const _tmpTo = new THREE.Vector3();
+  const _tmpRimOffset = new THREE.Vector3();
+  const _tmpSpill = new THREE.Vector3();
+  const _tmpFocus = new THREE.Vector3();
+  const _tmpHeadPos = new THREE.Vector3();
+  const _tmpHeadQuat = new THREE.Quaternion();
+  const _tmpFwd = new THREE.Vector3();
+  const _hitPointOut = new THREE.Vector3();
+  const _hitResult = { zone: 'torso', distance: 0, point: _hitPointOut };
 
   let severedHeadEntry = null;
   let mistBurstTimer = 0;
@@ -394,7 +424,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     if (stalkClip) {
       actions.stalk = mixer.clipAction(stalkClip);
       actions.stalk.setLoop(THREE.LoopRepeat, Infinity);
-      actions.stalk.timeScale = 1.28;
+      actions.stalk.timeScale = 1.25;
     }
     if (hitClip) {
       actions.hit = mixer.clipAction(hitClip);
@@ -418,7 +448,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     root.updateMatrixWorld(true);
     if (bones.Head) {
       bones.Head.getWorldPosition(hitSpheres.head.pos);
-      hitSpheres.head.pos.y += 0.04; // center inside sculpted face + hood
+      hitSpheres.head.pos.y += 0.04;
     }
     if (bones.Spine2) bones.Spine2.getWorldPosition(hitSpheres.spine2.pos);
     if (bones.Spine1) bones.Spine1.getWorldPosition(hitSpheres.spine1.pos);
@@ -435,14 +465,21 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     }
   }
 
-  // Tight raycast against live animated bone spheres & limb capsules
+  function isShootableState() {
+    return (
+      rigReady &&
+      root.visible &&
+      !isRetreating &&
+      (state === 'stalking' || state === 'grabbing_gift' || state === 'grabbing_globe')
+    );
+  }
+
   function raycastHit(ray) {
-    if (!rigReady || !root.visible || (state !== 'stalking' && state !== 'grabbing_globe')) return null;
+    if (!isShootableState()) return null;
 
     let bestDist = Infinity;
     let bestZone = null;
 
-    // 1. Head/hood sphere (r = 0.14m) & Torso spheres (r = 0.18-0.19m)
     for (const key of ['head', 'spine2', 'spine1', 'hips']) {
       const s = hitSpheres[key];
       const t = intersectRaySphere(ray, s.pos, s.r);
@@ -452,7 +489,6 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       }
     }
 
-    // 2. Tight arm/leg capsules (r = 0.10-0.12m)
     for (let i = 0; i < hitCapsules.length; i++) {
       const c = hitCapsules[i];
       const t = intersectRayCapsule(ray, c.a, c.b, c.r);
@@ -463,9 +499,10 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     }
 
     if (!bestZone) return null;
-    const point = new THREE.Vector3();
-    ray.at(bestDist, point);
-    return { zone: bestZone, distance: bestDist, point };
+    ray.at(bestDist, _hitPointOut);
+    _hitResult.zone = bestZone;
+    _hitResult.distance = bestDist;
+    return _hitResult;
   }
 
   function playAction(name, fadeSec = 0.20, forceRestart = false) {
@@ -487,10 +524,12 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   }
 
   // =========================================================================
-  // ACT 2 STALKING AI & ACT 3 DECAPITATION STATE
+  // ACT 2 STALKING AI & ACT 3 NATURAL EMERGE / STARTLE / DECAPITATION STATE
   // =========================================================================
   let state = 'dormant';
   let timer = 0;
+  let isRetreating = false;
+  let pendingBreatherBonus = 0;
   let attackType = 'gift';
   let targetGiftIdx = -1;
   let waypoint = null;
@@ -498,9 +537,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   const targetPos = new THREE.Vector3();
   const recoilDir = new THREE.Vector3();
   let recoilPushSpeed = 3.2;
-  let recoilDuration = 0.70;
-  let recoilIsGlancing = false;
-  let limbHitsThisApproach = 0;
+  let recoilDuration = 0.42;
   let moveSpeed = 1.55;
   let lastSpawnIdx = -1;
   let prevSpawnIdx = -1;
@@ -510,7 +547,19 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   let decapitated = false;
   let currentYaw = 0;
 
-  // 5 varied spawn & approach entry corridors across the entire room!
+  // Act 3 continuous path & panicked startle state (no mid-room teleport or crab-walking!)
+  const ACT3_PATH = [
+    new THREE.Vector3(-0.72, 0, -1.85), // emerge past left-front pine boughs
+    new THREE.Vector3(0.24, 0, -1.32),  // creep past center gifts onto lit rug
+    new THREE.Vector3(0.86, 0, -1.10)   // approach rug center right before Santa steps in
+  ];
+  const ACT3_DECAP_MARK = new THREE.Vector3(1.05, 0, -1.05);
+  let act3WaypointIdx = 0;
+  let act3StartleTime = 0;
+  const act3StartleStart = new THREE.Vector3();
+  const act3SantaPos = new THREE.Vector3(4.32, 0, -1.05);
+
+  // 5 varied spawn & approach entry corridors across the entire room
   const SPAWN_SPOTS = [
     new THREE.Vector3(-3.35, 0, -1.10), // 0: Fireplace shadow (far left)
     new THREE.Vector3(-2.45, 0, -2.55), // 1: Left frosted window
@@ -519,6 +568,8 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     new THREE.Vector3(3.40, 0, -0.75)   // 4: Right doorway shadow edge
   ];
 
+  const BASE_WALK_SPEED = 1.15; // speed where thief_stalk timeScale = 1.0 matches boot steps
+
   function getStereoPan(worldX) {
     return Math.max(-0.95, Math.min(0.95, worldX / 3.8));
   }
@@ -526,21 +577,21 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   function faceTowards(dx, dz, dt, turnRate = 10) {
     if (dx * dx + dz * dz < 1e-6) return;
     const desired = Math.atan2(dx, dz);
-    let diff = desired - currentYaw;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
+    const diff = wrapAnglePi(desired - currentYaw);
     currentYaw += diff * Math.min(1, dt * turnRate);
     root.rotation.y = currentYaw;
   }
 
-  function scheduleNextAttack(gameTime, extraGrace = 0) {
+  function scheduleNextAttack(gameTime, breatherAdjust = 0) {
     state = 'cooldown';
-    limbHitsThisApproach = 0;
+    isRetreating = false;
     globeGrabProgress = 0;
-    if (gameTime < 40) timer = 4.8 + Math.random() * 2.4 + extraGrace;
-    else if (gameTime < 70) timer = 2.8 + Math.random() * 1.8 + extraGrace;
-    else timer = 2.0 + Math.random() * 1.3 + extraGrace;
-    ambientCreakTimer = 1.4 + Math.random() * 2.2;
+    let base;
+    if (gameTime < 40) base = 5.0 + Math.random() * 2.2;
+    else if (gameTime < 70) base = 3.2 + Math.random() * 1.6;
+    else base = 2.4 + Math.random() * 1.2;
+    timer = Math.max(1.5, base + breatherAdjust);
+    ambientCreakTimer = 1.4 + Math.random() * 2.0;
   }
 
   function startTelegraph(gameTime) {
@@ -548,7 +599,6 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     const isPhase2 = gameTime >= 40 && gameTime < 70;
     const isPhase3 = gameTime >= 70;
 
-    // Exclude both of the last 2 spawns so Thief never camps the same side repeatedly!
     const choices = [];
     for (let i = 0; i < SPAWN_SPOTS.length; i++) {
       if (i !== lastSpawnIdx && i !== prevSpawnIdx) choices.push(i);
@@ -557,14 +607,12 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     prevSpawnIdx = lastSpawnIdx;
     lastSpawnIdx = chosenIdx;
     spawnPos.copy(SPAWN_SPOTS[chosenIdx]);
-    limbHitsThisApproach = 0;
 
     const goGlobe = remaining.length === 0 || (isPhase3 && Math.random() < 0.65) || (isPhase2 && Math.random() < 0.25);
     if (goGlobe) {
       attackType = 'globe';
       targetGiftIdx = -1;
       targetPos.set((Math.random() - 0.5) * 0.45, 0, -1.22);
-      // Varied flanking arc toward Snow Globe (never straight down one lane)
       if (chosenIdx === 2) {
         waypoint = new THREE.Vector3(Math.random() < 0.5 ? -1.15 : 1.15, 0, -1.85);
       } else if (isPhase2 || isPhase3) {
@@ -572,7 +620,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       } else {
         waypoint = null;
       }
-      moveSpeed = isPhase3 ? 1.95 : 1.72;
+      moveSpeed = isPhase3 ? 1.85 : 1.62;
     } else {
       attackType = 'gift';
       const pick = remaining[Math.floor(Math.random() * remaining.length)];
@@ -580,23 +628,25 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       targetPos.set(pick.group.position.x, 0, pick.group.position.z + 0.36);
 
       if (chosenIdx === 2) {
-        // Emerging from behind the tree -> peel around either side
         waypoint = new THREE.Vector3(pick.group.position.x >= 0 ? 1.15 : -1.15, 0, -2.15);
-        moveSpeed = isPhase2 || isPhase3 ? 1.95 : 1.60;
+        moveSpeed = isPhase2 || isPhase3 ? 1.85 : 1.52;
       } else if (isPhase2 || isPhase3 || Math.random() < 0.45) {
-        // Cross-room feint waypoint so approach angle varies unpredictably!
         const crossX = spawnPos.x < 0 ? 0.55 + Math.random() * 0.8 : -0.55 - Math.random() * 0.8;
         waypoint = new THREE.Vector3(crossX, 0, -0.45 - Math.random() * 0.55);
-        moveSpeed = isPhase3 ? 2.15 : isPhase2 ? 1.98 : 1.62;
+        moveSpeed = isPhase3 ? 2.02 : isPhase2 ? 1.86 : 1.55;
       } else {
         waypoint = null;
-        moveSpeed = 1.55;
+        moveSpeed = 1.48;
       }
     }
 
     state = 'telegraph';
+    isRetreating = false;
     timer = 1.25;
-    if (particles) particles.spawnSootBurst(spawnPos.clone().add(new THREE.Vector3(0, 0.45, 0)), 10);
+    if (particles) {
+      _tmpSpill.copy(spawnPos).setY(0.45);
+      particles.spawnSootBurst(_tmpSpill, 10);
+    }
 
     const nowMs = performance.now();
     if (nowMs - lastCreakMs >= 3800 && callbacks.onTelegraph) {
@@ -607,70 +657,75 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
   function beginStalk() {
     state = 'stalking';
+    isRetreating = false;
     root.position.copy(spawnPos);
     const firstDest = waypoint || targetPos;
     currentYaw = Math.atan2(firstDest.x - spawnPos.x, firstDest.z - spawnPos.z);
     root.rotation.y = currentYaw;
     root.visible = true;
+    rimLight.visible = true;
     rimLight.intensity = ACT2_RIM_INTENSITY;
-    if (actions.stalk) actions.stalk.timeScale = attackType === 'globe' ? 1.45 : 1.25;
+    if (actions.stalk) actions.stalk.timeScale = THREE.MathUtils.clamp(moveSpeed / BASE_WALK_SPEED, 0.9, 1.75);
     playAction('stalk', 0.12, true);
     syncBoneHitZones();
   }
 
+  // ONE CLEAN HIT = IMMEDIATE RETREAT across ALL hit zones (with strict isRetreating lock!)
   function onShotHit(shotDir, hitPoint, hitZone = 'torso') {
-    if (state !== 'stalking' && state !== 'grabbing_globe') return false;
+    if (!isShootableState()) return false;
+
+    // Immediately lock retreating state so zero duplicate hits or gift/globe steals can occur during recoil!
+    isRetreating = true;
+    state = 'recoiling';
     recoilDir.set(shotDir.x, 0, shotDir.z).normalize();
     propsRefs.setGlobeThreatPulse(0);
     globeGrabProgress = 0;
 
-    const spillOrigin = new THREE.Vector3(root.position.x, 0.85, root.position.z);
-    if (bones.Hips) bones.Hips.getWorldPosition(spillOrigin);
+    _tmpSpill.set(root.position.x, 0.85, root.position.z);
+    if (bones.Hips) bones.Hips.getWorldPosition(_tmpSpill);
 
     if (hitZone === 'head') {
-      // CRITICAL HEADSHOT: heavy knockback, long stun, extra coal spill!
-      state = 'recoiling';
-      recoilIsGlancing = false;
-      recoilDuration = 0.92;
-      timer = recoilDuration;
-      recoilPushSpeed = 4.6;
-      if (actions.hit) actions.hit.timeScale = 1.25;
-      playAction('hit', 0.06, true);
-      physics.spawnSpilledCoal(spillOrigin, 5 + Math.floor(Math.random() * 2));
-    } else if (hitZone === 'limb' && limbHitsThisApproach < 1) {
-      // GLANCING LIMB HIT: brief flinch, then Thief keeps stalking!
-      limbHitsThisApproach++;
-      state = 'recoiling';
-      recoilIsGlancing = true;
-      recoilDuration = 0.32;
-      timer = recoilDuration;
-      recoilPushSpeed = 1.85;
-      if (actions.hit) actions.hit.timeScale = 2.0;
-      playAction('hit', 0.06, true);
-      physics.spawnSpilledCoal(spillOrigin, 1 + Math.floor(Math.random() * 2));
+      // HEAD / HOOD (Critical): 0.35s snappy retreat, 4-5 coal, +2.0s breather bonus
+      recoilDuration = 0.35;
+      recoilPushSpeed = 5.0;
+      pendingBreatherBonus = 2.0;
+      if (actions.hit) actions.hit.timeScale = 1.85;
+      physics.spawnSpilledCoal(_tmpSpill, 4 + Math.floor(Math.random() * 2));
+    } else if (hitZone === 'limb') {
+      // LIMBS (Arm/Leg): 0.50s stagger & retreat, 1-2 coal, shorter breather (-0.8s)
+      recoilDuration = 0.50;
+      recoilPushSpeed = 2.8;
+      pendingBreatherBonus = -0.8;
+      if (actions.hit) actions.hit.timeScale = 1.45;
+      physics.spawnSpilledCoal(_tmpSpill, 1 + Math.floor(Math.random() * 2));
     } else {
-      // STANDARD TORSO HIT (or 2nd limb hit): solid stagger & full retreat
-      state = 'recoiling';
-      recoilIsGlancing = false;
-      recoilDuration = 0.72;
-      timer = recoilDuration;
-      recoilPushSpeed = 3.25;
-      if (actions.hit) actions.hit.timeScale = 1.55;
-      playAction('hit', 0.08, true);
-      physics.spawnSpilledCoal(spillOrigin, 3 + Math.floor(Math.random() * 2));
+      // TORSO / CHEST: 0.42s recoil & retreat, 2-3 coal, standard breather (+0.4s)
+      recoilDuration = 0.42;
+      recoilPushSpeed = 3.8;
+      pendingBreatherBonus = 0.4;
+      if (actions.hit) actions.hit.timeScale = 1.65;
+      physics.spawnSpilledCoal(_tmpSpill, 2 + Math.floor(Math.random() * 2));
     }
 
+    timer = recoilDuration;
+    playAction('hit', 0.06, true);
     if (particles) particles.spawnFrostBurst(hitPoint, true);
     if (callbacks.onHit) callbacks.onHit(getStereoPan(root.position.x), hitZone, hitPoint);
     return true;
   }
 
-  // Act 3 Beat 2 (2.2s - 4.2s): Thief stumbles into bright doorway light on center rug!
-  function startAct3Showcase() {
-    state = 'act3_rush';
+  // =========================================================================
+  // ACT 3 NATURAL CONTINUOUS SEQUENCE (NO POP-IN, NO CRAB-WALK, STARTLED TURN)
+  // =========================================================================
+
+  // Called ~0.65s after door smash: spawns hidden behind Christmas tree shadow (out of doorway view!)
+  function spawnAct3BehindTree() {
+    state = 'act3_emerge';
+    isRetreating = false;
     decapitated = false;
     severedHeadEntry = null;
     mistBurstTimer = 0;
+    act3WaypointIdx = 0;
 
     if (splitData) {
       splitData.thiefHeadAttached.visible = true;
@@ -678,23 +733,45 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     }
 
     root.visible = true;
-    root.position.set(-0.35, 0, -1.55);
-    currentYaw = Math.atan2(1.05 - -0.35, -1.05 - -1.55);
-    root.rotation.y = currentYaw;
-    rimLight.intensity = 1.85;
+    rimLight.visible = false; // Disable Thief PointLight in Act 3/4 (doorway backlight lights him cleanly!)
     shadowMat.opacity = 0.75;
-    if (actions.stalk) actions.stalk.timeScale = 1.15;
-    playAction('stalk', 0.10, true);
+    root.position.set(-0.88, 0, -2.72); // behind Christmas tree trunk / fireplace shadow
+    const firstPt = ACT3_PATH[0];
+    currentYaw = Math.atan2(firstPt.x - root.position.x, firstPt.z - root.position.z);
+    root.rotation.y = currentYaw;
+    if (actions.stalk) actions.stalk.timeScale = 0.85;
+    playAction('stalk', 0.08, true);
   }
 
-  // Act 3 Beat 3 (Axe Impact): True Geometry-Split Decapitation!
+  // Called at Beat 2 (2.20s): continue smoothly from his current position around front of tree (ZERO teleport!)
+  function startAct3Showcase() {
+    if (state !== 'act3_emerge' && state !== 'act3_rush') {
+      spawnAct3BehindTree();
+    }
+    state = 'act3_rush';
+  }
+
+  // Called at ~3.75s as Santa takes his first heavy step off threshold:
+  // Thief halts, whips around startled toward Santa, and stumbles backward onto the decapitation rug mark!
+  function triggerAct3Startle(santaWorldPos) {
+    if (state === 'collapsed' || state === 'act3_startled') return;
+    state = 'act3_startled';
+    act3StartleTime = 0;
+    act3StartleStart.copy(root.position);
+    if (santaWorldPos) act3SantaPos.copy(santaWorldPos);
+
+    if (actions.hit) actions.hit.timeScale = 0.78;
+    playAction('hit', 0.08, true);
+  }
+
+  // Called at Beat 3 (~5.09s): True Geometry-Split Decapitation!
   function triggerDecapitation() {
     if (decapitated) return;
     decapitated = true;
     state = 'collapsed';
 
-    let neckWorld = root.position.clone().add(new THREE.Vector3(0, 1.0, 0));
-    if (bones.Neck) bones.Neck.getWorldPosition(neckWorld);
+    _tmpSpill.set(root.position.x, 1.0, root.position.z);
+    if (bones.Neck) bones.Neck.getWorldPosition(_tmpSpill);
 
     if (splitData) {
       const { headGroup, center, colliderRadius } = bakePosedSeveredHead(
@@ -707,39 +784,37 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       splitData.thiefHeadAttached.visible = false;
       splitData.neckStumpCap.visible = true;
 
-      // Grounded horizontal-emphasized launch (lower vy so head tumbles cleanly past gifts onto foreground rug
-      // without popping high up into the Christmas tree ornaments!)
       const launchVel = new THREE.Vector3(-1.95, 1.38, 3.15);
       severedHeadEntry = physics.spawnSeveredHead(headGroup, center, launchVel, colliderRadius);
     }
 
-    mistOrigin.copy(neckWorld);
+    mistOrigin.copy(_tmpSpill);
     mistBurstTimer = 0.42;
     if (particles && particles.spawnDecapitationMist) {
-      particles.spawnDecapitationMist(neckWorld, 18);
+      particles.spawnDecapitationMist(_tmpSpill, 18);
     } else if (particles) {
-      particles.spawnSootBurst(neckWorld, 18);
+      particles.spawnSootBurst(_tmpSpill, 18);
     }
-    physics.spawnSpilledCoal(root.position.clone().add(new THREE.Vector3(0, 0.72, 0)), 5);
+    _tmpSpill.set(root.position.x, 0.72, root.position.z);
+    physics.spawnSpilledCoal(_tmpSpill, 5);
 
-    rimLight.intensity = 0.9;
     playAction('death', 0.08, true);
   }
 
   function getShowcaseFocusPos() {
     if (bones.Head) {
-      const hp = new THREE.Vector3();
-      bones.Head.getWorldPosition(hp);
-      return hp.setY(Math.max(0.88, hp.y - 0.08));
+      bones.Head.getWorldPosition(_tmpFocus);
+      _tmpFocus.y = Math.max(0.88, _tmpFocus.y - 0.06);
+      return _tmpFocus.clone();
     }
-    return root.position.clone().add(new THREE.Vector3(0, 1.05, 0));
+    return _tmpFocus.set(root.position.x, 1.05, root.position.z).clone();
   }
 
   function getSeveredHeadPos() {
     if (severedHeadEntry && severedHeadEntry.mesh) {
       return severedHeadEntry.mesh.position.clone();
     }
-    return root.position.clone().add(new THREE.Vector3(-0.6, 0.22, 0.75));
+    return new THREE.Vector3(root.position.x - 0.6, 0.22, root.position.z + 0.75);
   }
 
   function getDiagnostics() {
@@ -752,19 +827,24 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     };
   }
 
-  function update(dt, gameTime, isPlayingAct2, cameraPos) {
+  function update(dt, gameTime, isPlayingAct2, cameraPos, santaWorldPos = null) {
     if (mixer && root.visible) {
       mixer.update(dt);
-      syncBoneHitZones();
+      if (isPlayingAct2) {
+        syncBoneHitZones();
+      }
     }
 
-    if (root.visible && cameraPos) {
+    // Track Act 2 rim light only during Act 2 while visible (zero PointLight cost in Act 3/4!)
+    const rimActive = isPlayingAct2 && root.visible;
+    if (rimLight.visible !== rimActive) rimLight.visible = rimActive;
+    if (rimActive && cameraPos) {
       const dx = root.position.x - cameraPos.x;
       const dz = root.position.z - cameraPos.z;
       const len = Math.hypot(dx, dz) || 1;
-      const worldOffset = new THREE.Vector3((dx / len) * 0.52, 1.42, (dz / len) * 0.52);
-      worldOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), -root.rotation.y);
-      rimLight.position.copy(worldOffset);
+      _tmpRimOffset.set((dx / len) * 0.52, 1.42, (dz / len) * 0.52);
+      _tmpRimOffset.applyAxisAngle(WORLD_UP, -root.rotation.y);
+      rimLight.position.copy(_tmpRimOffset);
     }
 
     if (mistBurstTimer > 0) {
@@ -775,17 +855,61 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
       }
     }
 
-    if (state === 'act3_rush') {
-      const dest = new THREE.Vector3(1.05, 0, -1.05);
-      const to = new THREE.Vector3().subVectors(dest, root.position);
-      to.y = 0;
-      if (to.length() > 0.14) {
-        to.normalize();
-        root.position.addScaledVector(to, 1.05 * dt);
-        faceTowards(to.x * 0.45 - 0.15, to.z * 0.45 + 0.85, dt, 6.5);
+    // ACT 3: Continuous emergence behind tree -> curved velocity-aligned scurry to rug (zero crab-walking!)
+    if (state === 'act3_emerge' || state === 'act3_rush') {
+      const targetPt = ACT3_PATH[Math.min(act3WaypointIdx, ACT3_PATH.length - 1)];
+      _tmpTo.subVectors(targetPt, root.position);
+      _tmpTo.y = 0;
+      const dist = _tmpTo.length();
+      const speed = state === 'act3_emerge' ? 0.68 : 1.08;
+
+      if (dist > 0.12) {
+        _tmpTo.multiplyScalar(1 / dist);
+        const step = Math.min(dist, speed * dt);
+        root.position.x += _tmpTo.x * step;
+        root.position.z += _tmpTo.z * step;
+        // Strictly align facing to actual velocity vector (Math.atan2(vx, vz)) — ZERO sideways sliding!
+        faceTowards(_tmpTo.x, _tmpTo.z, dt, 8.5);
+        if (actions.stalk) {
+          actions.stalk.timeScale = THREE.MathUtils.clamp((step / Math.max(dt, 1e-4)) / 0.92, 0.55, 1.45);
+        }
+      } else if (act3WaypointIdx < ACT3_PATH.length - 1) {
+        act3WaypointIdx++;
       } else {
-        if (actions.stalk) actions.stalk.timeScale = 0.35;
-        faceTowards(-0.45, 0.88, dt, 4.5);
+        // Reached rug edge just before Santa steps in: slow nervous crouch glance toward Snow Globe
+        if (actions.stalk) actions.stalk.timeScale = 0.45;
+        faceTowards(-0.15 - root.position.x, -1.55 - root.position.z, dt, 4.5);
+      }
+      return;
+    }
+
+    // ACT 3: Panicked startled turn & backward stumble toward decapitation mark as Santa strides in!
+    if (state === 'act3_startled') {
+      act3StartleTime += dt;
+      if (santaWorldPos) act3SantaPos.copy(santaWorldPos);
+
+      // Stumble backward smoothly onto ACT3_DECAP_MARK (1.05, 0, -1.05) over ~0.65s
+      const u = Math.min(1, act3StartleTime / 0.65);
+      const ease = 1 - Math.pow(1 - u, 2.2);
+      root.position.lerpVectors(act3StartleStart, ACT3_DECAP_MARK, ease);
+      root.position.y = 0;
+
+      // Whip whole body sharply toward Santa's incoming stride so he clearly reacts in terror!
+      const toSantaX = act3SantaPos.x - root.position.x;
+      const toSantaZ = act3SantaPos.z - root.position.z;
+      faceTowards(toSantaX, toSantaZ, dt, 10.5);
+
+      // Add panicked upper-spine/head look-track straight at Santa's looming torso/axe!
+      if (bones.Head) {
+        root.updateMatrixWorld(true);
+        bones.Head.getWorldPosition(_tmpHeadPos);
+        const wantYaw = Math.atan2(act3SantaPos.x - _tmpHeadPos.x, act3SantaPos.z - _tmpHeadPos.z);
+        bones.Head.getWorldQuaternion(_tmpHeadQuat);
+        _tmpFwd.set(0, 0, 1).applyQuaternion(_tmpHeadQuat);
+        const diff = wrapAnglePi(wantYaw - Math.atan2(_tmpFwd.x, _tmpFwd.z));
+        if (bones.Spine2) applyWorldAxisTwist(bones.Spine2, WORLD_UP, diff * 0.25);
+        if (bones.Neck) applyWorldAxisTwist(bones.Neck, WORLD_UP, diff * 0.35);
+        applyWorldAxisTwist(bones.Head, WORLD_UP, diff * 0.40);
       }
       return;
     }
@@ -797,6 +921,7 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
     if (!isPlayingAct2 || !rigReady) {
       root.visible = false;
+      rimLight.visible = false;
       globeGrabProgress = 0;
       propsRefs.setGlobeThreatPulse(0);
       return;
@@ -812,12 +937,11 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
     if (state === 'cooldown') {
       timer -= dt;
-      // Blend occasional quiet floorboards creak between attacks so Act 2 stays eerie & varied
       ambientCreakTimer -= dt;
       if (ambientCreakTimer <= 0 && timer > 0.9) {
         ambientCreakTimer = 2.6 + Math.random() * 3.0;
         if (callbacks.onTelegraph && Math.random() < 0.65) {
-          callbacks.onTelegraph((Math.random() - 0.5) * 1.6, 0.36 + Math.random() * 0.18);
+          callbacks.onTelegraph((Math.random() - 0.5) * 1.6, 0.34 + Math.random() * 0.18);
         }
       }
       if (timer <= 0) startTelegraph(gameTime);
@@ -832,50 +956,70 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
 
     if (state === 'stalking') {
       const dest = waypoint || targetPos;
-      const to = new THREE.Vector3().subVectors(dest, root.position);
-      to.y = 0;
-      const dist = to.length();
+      _tmpTo.subVectors(dest, root.position);
+      _tmpTo.y = 0;
+      const dist = _tmpTo.length();
 
       if (dist > 0.20) {
-        to.normalize();
-        root.position.addScaledVector(to, moveSpeed * dt);
-        faceTowards(to.x, to.z, dt, 10);
+        _tmpTo.multiplyScalar(1 / dist);
+        root.position.x += _tmpTo.x * moveSpeed * dt;
+        root.position.z += _tmpTo.z * moveSpeed * dt;
+        faceTowards(_tmpTo.x, _tmpTo.z, dt, 10);
+        if (actions.stalk) {
+          actions.stalk.timeScale = THREE.MathUtils.clamp(moveSpeed / BASE_WALK_SPEED, 0.9, 1.75);
+        }
       } else if (waypoint) {
         waypoint = null;
-        moveSpeed = Math.min(2.25, moveSpeed + 0.18);
+        moveSpeed = Math.min(2.15, moveSpeed + 0.16);
       } else {
         if (attackType === 'gift' && targetGiftIdx >= 0) {
-          propsRefs.stealGift(targetGiftIdx);
-          propsRefs.joltGlobe(0.22);
-          if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(0.95);
-          if (callbacks.onGiftStolen) callbacks.onGiftStolen(getStereoPan(root.position.x));
-          root.visible = false;
-          scheduleNextAttack(gameTime, 1.1);
+          // Brief 0.95s gift-grab crouch telegraph so reloading players can still stop him!
+          state = 'grabbing_gift';
+          timer = 0.95;
+          if (actions.stalk) actions.stalk.timeScale = 0.55;
+          propsRefs.joltGlobe(0.12);
+          if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(0.65);
         } else {
           state = 'grabbing_globe';
-          timer = 2.6;
+          timer = 3.2;
           globeGrabProgress = 0;
-          if (actions.stalk) actions.stalk.timeScale = 0.65;
+          if (actions.stalk) actions.stalk.timeScale = 0.60;
           propsRefs.setGlobeThreatPulse(1.0);
-          propsRefs.joltGlobe(0.28);
-          if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(1.2);
+          propsRefs.joltGlobe(0.24);
+          if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(1.0);
         }
+      }
+      return;
+    }
+
+    if (state === 'grabbing_gift') {
+      timer -= dt;
+      faceTowards(targetPos.x - root.position.x, targetPos.z - root.position.z, dt, 8);
+      if (timer <= 0) {
+        propsRefs.stealGift(targetGiftIdx);
+        propsRefs.joltGlobe(0.22);
+        if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(0.95);
+        if (callbacks.onGiftStolen) callbacks.onGiftStolen(getStereoPan(root.position.x));
+        root.visible = false;
+        rimLight.visible = false;
+        scheduleNextAttack(gameTime, 1.2);
       }
       return;
     }
 
     if (state === 'grabbing_globe') {
       timer -= dt;
-      globeGrabProgress = 1 - Math.max(0, timer) / 2.6;
+      globeGrabProgress = 1 - Math.max(0, timer) / 3.2;
       faceTowards(0 - root.position.x, -1.62 - root.position.z, dt, 8);
-      if (Math.random() < dt * 3.0) {
-        propsRefs.joltGlobe(0.14);
-        if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(0.55);
+      if (Math.random() < dt * 2.5) {
+        propsRefs.joltGlobe(0.12);
+        if (propsRefs.rattleTreeNearGlobe) propsRefs.rattleTreeNearGlobe(0.5);
       }
       if (timer <= 0) {
         state = 'dormant';
         globeGrabProgress = 0;
         root.visible = false;
+        rimLight.visible = false;
         propsRefs.setGlobeThreatPulse(0);
         if (callbacks.onGlobeStolen) callbacks.onGlobeStolen();
       }
@@ -885,22 +1029,15 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     if (state === 'recoiling') {
       timer -= dt;
       const u = 1 - Math.max(0, timer) / Math.max(0.05, recoilDuration);
-      const push = recoilPushSpeed * Math.max(0, 1 - u * 1.25);
+      const push = recoilPushSpeed * Math.max(0, 1 - u * 1.15);
       root.position.x = THREE.MathUtils.clamp(root.position.x + recoilDir.x * push * dt, -3.75, 3.75);
       root.position.z = THREE.MathUtils.clamp(root.position.z + recoilDir.z * push * dt, -2.85, 1.95);
       if (timer <= 0) {
-        if (recoilIsGlancing) {
-          // Brief limb flinch done -> Thief snarls right back into stalking!
-          recoilIsGlancing = false;
-          state = 'stalking';
-          if (actions.stalk) actions.stalk.timeScale = 1.38;
-          playAction('stalk', 0.14, false);
-        } else {
-          root.visible = false;
-          if (actions.stalk) actions.stalk.timeScale = 1.25;
-          const extraGrace = recoilDuration > 0.85 ? 1.4 : 0.65;
-          scheduleNextAttack(gameTime, extraGrace);
-        }
+        // Immediate 1-hit dismissal into shadow!
+        root.visible = false;
+        rimLight.visible = false;
+        if (actions.stalk) actions.stalk.timeScale = 1.25;
+        scheduleNextAttack(gameTime, pendingBreatherBonus);
       }
     }
   }
@@ -908,20 +1045,23 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
   function reset() {
     state = 'dormant';
     timer = 0;
+    isRetreating = false;
+    pendingBreatherBonus = 0;
     waypoint = null;
     lastSpawnIdx = -1;
     prevSpawnIdx = -1;
     lastCreakMs = -9999;
     ambientCreakTimer = 4.2;
-    limbHitsThisApproach = 0;
-    recoilIsGlancing = false;
     globeGrabProgress = 0;
     decapitated = false;
     severedHeadEntry = null;
     mistBurstTimer = 0;
     currentYaw = 0;
+    act3WaypointIdx = 0;
+    act3StartleTime = 0;
 
     root.visible = false;
+    rimLight.visible = false;
     root.rotation.set(0, 0, 0);
     rimLight.intensity = ACT2_RIM_INTENSITY;
     shadowMat.opacity = 0.75;
@@ -946,13 +1086,15 @@ export function createChimneyThief(scene, propsRefs, physics, particles, callbac
     root,
     raycastHit,
     onShotHit,
+    spawnAct3BehindTree,
     startAct3Showcase,
+    triggerAct3Startle,
     triggerDecapitation,
     getShowcaseFocusPos,
     getSeveredHeadPos,
     getGlobeThreatProgress: () => (state === 'grabbing_globe' ? globeGrabProgress : 0),
     getDiagnostics,
-    isShootable: () => rigReady && (state === 'stalking' || state === 'grabbing_globe'),
+    isShootable: isShootableState,
     update,
     reset
   };

@@ -28,10 +28,12 @@ const renderer = new THREE.WebGLRenderer({
   antialias: !isCoarseTouch,
   powerPreference: 'high-performance'
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseTouch ? 1.75 : 2));
+// Cap pixelRatio cleanly (1.25 desktop/laptop, 1.5 high-DPI mobile) + dynamic scale safeguard for steady FPS
+let activePixelRatio = Math.min(window.devicePixelRatio || 1, isCoarseTouch ? 1.5 : 1.25);
+renderer.setPixelRatio(activePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap; // Faster 1024x1024 single-caster PCF shadow map
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -56,6 +58,8 @@ let hitStopUntilMs = 0;
 
 let blackoutTriggered = false;
 let sootBurstTriggered = false;
+let stageBKickedOff = false;
+let stageBWarmedUp = false;
 let climaxTriggered = false;
 // Shipping default: debug wireframes & telemetry HUD strictly OFF on load (toggled via 'D' key only)
 let debugEnabled = false;
@@ -105,9 +109,17 @@ const santa = createSantaClimax(scene, {
     propsRefs.smashDoor();
     playerCam.addShake(0.22);
   },
+  onThiefSpawnBehindTree: () => {
+    // Beat 1 (0.65s): Spawn Thief behind Christmas tree shadow while player looks at right doorway (no pop-in!)
+    thief.spawnAct3BehindTree();
+  },
   onThiefShowcase: () => {
-    // Beat 2 (2.2s): Close look at Chimney Thief scurrying into bright doorway light on center rug
+    // Beat 2 (2.2s): Thief naturally emerges around front of tree toward center rug in doorway light
     thief.startAct3Showcase();
+  },
+  onThiefStartle: (santaPos) => {
+    // Beat 2/3 (3.70s): Santa steps off threshold -> Thief panics, pivots toward Santa & stumbles onto rug mark!
+    thief.triggerAct3Startle(santaPos);
   },
   onAxeChop: () => {
     // Beat 3 (~5.11s): THE DECAPITATION! Physically sever real sculpted Thief head into live cannon-es body!
@@ -148,12 +160,42 @@ const santa = createSantaClimax(scene, {
 
 const overlay = createOverlay(startGame, replayGame);
 
+function kickOffStageBAndWarmShaders() {
+  if (stageBKickedOff) return;
+  stageBKickedOff = true;
+  santa
+    .ensureLoaded()
+    .then(() => {
+      // Pre-warm Santa + axe.glb shaders off-screen during quiet Act 2 so Act 3 triggers with zero hitch!
+      if (!stageBWarmedUp && gameState === 'playing') {
+        stageBWarmedUp = true;
+        const prevPos = santa.root.position.clone();
+        const prevVis = santa.root.visible;
+        santa.root.position.set(0, -20, 0);
+        santa.root.visible = true;
+        renderer.compile(scene, playerCam.camera);
+        santa.root.position.copy(prevPos);
+        santa.root.visible = prevVis;
+      }
+    })
+    .catch(() => {});
+}
+
 // Stage A (required before ENTER): All 15 SFX + real 3D Thief FBX rig & 3 clips (~2.8 MB)
-// If URL jumps straight near Act 3 (?t=85), kick off Stage B immediately in parallel too!
+// Stage B is deferred until after the 0:04.0 blackout (t >= 5.2s) EXCEPT when jumping straight to ?t=85!
 if (urlStartTime >= 75) {
-  santa.ensureLoaded().catch(() => {});
+  kickOffStageBAndWarmShaders();
 }
 Promise.all([audio.prefetchAll(), thief.preloadPromise]).then(() => {
+  // Pre-warm room + Thief skinned shaders once before ENTER unlocks so first spawn has zero stutter!
+  const prevVis = thief.root.visible;
+  const prevPos = thief.root.position.clone();
+  thief.root.position.set(0, -18, 0);
+  thief.root.visible = true;
+  renderer.compile(scene, playerCam.camera);
+  thief.root.position.copy(prevPos);
+  thief.root.visible = prevVis;
+
   assetsReady = true;
   overlay.setEnterReady();
 });
@@ -290,8 +332,10 @@ function startGame(opts = {}) {
   audio.unlock();
   overlay.hideStart();
   overlay.hideEnding();
-  // Stage B: silently preload Santa FBX rig + 4 clips + axe.glb in background during Acts 1-2!
-  santa.ensureLoaded().catch(() => {});
+  // Stage B is deferred until after 0:04.0 blackout (t >= 5.2s) so ENTER stays buttery smooth!
+  if (urlStartTime >= 75) {
+    kickOffStageBAndWarmShaders();
+  }
   beginRun(urlStartTime, !opts.isTouch);
 }
 
@@ -377,7 +421,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === '9') {
-    santa.ensureLoaded().catch(() => {});
+    kickOffStageBAndWarmShaders();
     if (gameState === 'start' && assetsReady) {
       startGame();
       setWallClockTo(85.0);
@@ -412,6 +456,7 @@ let lastFrameMs = performance.now();
 let fpsAccum = 0;
 let fpsFrames = 0;
 let currentFps = 60;
+let lowFpsStreak = 0;
 
 function animate(nowMs) {
   requestAnimationFrame(animate);
@@ -420,20 +465,33 @@ function animate(nowMs) {
   lastFrameMs = nowMs;
   const elapsedSec = nowMs / 1000;
 
-  // FPS counter for 'D' debug overlay
+  // Rolling FPS tracker + lightweight dynamic pixelRatio safeguard if sustained < 30 FPS
   fpsAccum += dt;
   fpsFrames++;
-  if (fpsAccum >= 0.4) {
+  if (fpsAccum >= 0.5) {
     currentFps = Math.round(fpsFrames / fpsAccum);
     fpsAccum = 0;
     fpsFrames = 0;
+
+    if (gameState === 'playing' && gameTime > 5.0 && currentFps < 30 && activePixelRatio > 0.85) {
+      lowFpsStreak++;
+      if (lowFpsStreak >= 4) {
+        lowFpsStreak = 0;
+        activePixelRatio = Math.max(0.85, +(activePixelRatio - 0.15).toFixed(2));
+        renderer.setPixelRatio(activePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+    } else {
+      lowFpsStreak = 0;
+    }
+
     if (debugEnabled) {
       const st = getLoadStatus();
       const td = thief.getDiagnostics();
       const sd = santa.getDiagnostics();
       overlay.setDebugHud(
         true,
-        `FPS: ${currentFps} | Bodies: ${physics.getBodyCount()} | t: ${gameTime.toFixed(1)}s\n` +
+        `FPS: ${currentFps} (dpr ${activePixelRatio}) | Bodies: ${physics.getBodyCount()} | t: ${gameTime.toFixed(1)}s\n` +
         `StageA: ${st.stageA} | StageB: ${st.stageB} | Thief split: ${td.headTris}/${td.bodyTris} tris\n` +
         `Santa bones: RH=${sd.rightHand} | Head=${sd.head} | Neck=${sd.neck}`
       );
@@ -447,6 +505,11 @@ function animate(nowMs) {
       blackoutTriggered = true;
       audio.playPowerOut();
       playerCam.addShake(0.14);
+    }
+
+    // Defer Stage B sequential preload until after the 0:04.0 blackout finishes (zero startup stutter!)
+    if (!stageBKickedOff && gameTime >= 5.2) {
+      kickOffStageBAndWarmShaders();
     }
 
     if (!sootBurstTriggered && gameTime >= 5.5) {
@@ -558,7 +621,7 @@ function animate(nowMs) {
   propsRefs.update(dt, elapsedSec);
   lighting.update(gameTime, dt, phaseInfo);
   particles.update(dt, playerCam.camera.quaternion, phaseInfo);
-  thief.update(dt, gameTime, isAct2, playerCam.camera.position);
+  thief.update(dt, gameTime, isAct2, playerCam.camera.position, santa.root.position);
 
   if (gameState === 'playing' || gameState === 'climax') {
     audio.update(dt, gameTime, phaseInfo);
